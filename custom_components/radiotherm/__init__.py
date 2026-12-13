@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import shutil
+import time
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
@@ -233,6 +234,7 @@ async def _async_wait_started(hass: HomeAssistant) -> None:
     except (AttributeError, TypeError) as ex:
         _LOGGER.debug("async_at_started unavailable: %s", ex)
         return
+    t0 = time.monotonic()
     try:
         await asyncio.wait_for(started.wait(), timeout=STARTED_WAIT_TIMEOUT)
     except TimeoutError:
@@ -241,11 +243,17 @@ async def _async_wait_started(hass: HomeAssistant) -> None:
             "reading the thermostat anyway",
             STARTED_WAIT_TIMEOUT,
         )
+    else:
+        _LOGGER.info(
+            "Home Assistant startup finished; waited %.1fs for the started event",
+            time.monotonic() - t0,
+        )
 
 
 async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
     """Contact the thermostat and finish setup once Home Assistant is started."""
     host = entry.data[CONF_HOST]
+    device_t0 = time.monotonic()
     await _async_wait_started(hass)
     attempt = 0
     while True:
@@ -280,7 +288,12 @@ async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry)
             _async_import_device_state(hass, coordinator, host),
             name="radiotherm_initial_import",
         )
-        _LOGGER.info("%s is ready; radiotherm entities are now available", host)
+        _LOGGER.info(
+            "%s is ready; radiotherm entities are now available "
+            "(device setup took %.1fs)",
+            host,
+            time.monotonic() - device_t0,
+        )
     except Exception as ex:
         _LOGGER.error(
             "Unable to set up the radiotherm platforms for %s: %s", host, ex

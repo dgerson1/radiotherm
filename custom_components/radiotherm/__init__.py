@@ -1,6 +1,7 @@
 """The Radio Thermostat integration."""
 
 import asyncio
+import json
 import logging
 import shutil
 import time
@@ -41,6 +42,15 @@ CARD_URL = "/radiotherm-www/" + CARD_FILENAME
 LOCAL_CARD_URL = "/local/" + CARD_FILENAME
 
 
+def _card_version() -> str:
+    """Return the integration version, used to cache-bust the card URL."""
+    try:
+        manifest = json.loads((Path(__file__).parent / "manifest.json").read_text())
+        return manifest["version"]
+    except (OSError, ValueError, KeyError):
+        return "0"
+
+
 def _copy_card(source: Path, target: Path) -> None:
     """Copy the card file into the www directory, if needed."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -61,22 +71,28 @@ async def _async_register_lovelace_resource(
         resources = getattr(lovelace, "resources", None)
     if resources is None:
         return False
+    base = url.split("?", 1)[0]
     try:
         load = getattr(resources, "async_load", None)
         if load is not None:
             await load()
-        matching = [
+        stale = [
             item
             for item in resources.async_items()
-            if isinstance(item, dict) and item.get("url") == url
+            if isinstance(item, dict)
+            and str(item.get("url", "")).split("?", 1)[0] == base
         ]
-        for extra in matching[1:]:
-            item_id = extra.get("id")
+        for item in stale:
+            item_id = item.get("id")
             if item_id is not None:
                 await resources.async_delete_item(item_id)
-                _LOGGER.info("Removed duplicate Lovelace resource for %s", url)
-        if matching:
-            return True
+        if stale:
+            _LOGGER.info(
+                "Replaced %d stale Lovelace resource entr%s for %s",
+                len(stale),
+                "y" if len(stale) == 1 else "ies",
+                base,
+            )
         await resources.async_create_item({"res_type": "module", "url": url})
     except Exception as ex:
         _LOGGER.debug("Unable to register the Lovelace resource: %s", ex)
@@ -95,14 +111,14 @@ async def _register_program_card(hass: HomeAssistant) -> None:
             source,
         )
         return
-    url = CARD_URL
+    url = f"{CARD_URL}?v={_card_version()}"
     try:
         if StaticPathConfig is None:
             raise ImportError("StaticPathConfig is unavailable")
         await hass.http.async_register_static_paths(
             [StaticPathConfig(CARD_URL.rsplit("/", 1)[0], str(source.parent), False)]
         )
-        _LOGGER.info("Program card served from %s", CARD_URL)
+        _LOGGER.info("Program card served from %s", url)
     except (AttributeError, TypeError, ImportError) as ex:
         _LOGGER.warning(
             "Could not serve the card from %s: %s; falling back to %s",
@@ -116,7 +132,7 @@ async def _register_program_card(hass: HomeAssistant) -> None:
         except Exception as copy_ex:
             _LOGGER.warning("Unable to install the program card: %s", copy_ex)
             return
-        url = LOCAL_CARD_URL
+        url = f"{LOCAL_CARD_URL}?v={_card_version()}"
         _LOGGER.info("Program card installed at %s (served from %s)", target, url)
     try:
         frontend.add_extra_js_url(hass, url)

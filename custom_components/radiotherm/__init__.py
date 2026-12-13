@@ -12,10 +12,9 @@ from urllib.error import URLError
 from radiotherm.validate import RadiothermTstatError
 
 from homeassistant.components import frontend
-from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.loader import async_get_integration
 
 from . import services
@@ -25,6 +24,11 @@ from .data import async_get_init_data
 from .util import async_set_time
 
 _LOGGER = logging.getLogger(__name__)
+
+try:
+    from homeassistant.components.http import StaticPathConfig
+except ImportError:
+    StaticPathConfig = None
 
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
 
@@ -93,6 +97,8 @@ async def _register_program_card(hass: HomeAssistant) -> None:
         return
     url = CARD_URL
     try:
+        if StaticPathConfig is None:
+            raise ImportError("StaticPathConfig is unavailable")
         await hass.http.async_register_static_paths(
             [StaticPathConfig(CARD_URL.rsplit("/", 1)[0], str(source.parent), False)]
         )
@@ -198,17 +204,17 @@ async def _async_import_device_state(
 
 async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
     """Set up Radio Thermostat from a config entry."""
+    services.async_setup_services(hass)
     host = entry.data[CONF_HOST]
     _LOGGER.info("Setting up %s for %s", entry.title, host)
     if not _startup_done and _startup_monotonic is not None:
         elapsed = time.monotonic() - _startup_monotonic
         remaining = SETUP_TIMEOUT - elapsed
         if remaining <= 0:
-            raise ConfigEntryError(
+            raise ConfigEntryNotReady(
                 f"{host} did not respond within {SETUP_TIMEOUT}s during Home "
-                "Assistant startup; setup was aborted so Home Assistant can "
-                "finish loading. Reload the entry once the thermostat is "
-                "responsive to retry."
+                "Assistant startup; retrying in the background until the "
+                "thermostat responds"
             )
     else:
         remaining = SETUP_TIMEOUT
@@ -223,11 +229,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
     except TimeoutError as ex:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         entry.runtime_data = None
-        raise ConfigEntryError(
+        raise ConfigEntryNotReady(
             f"{host} did not respond within {SETUP_TIMEOUT}s during Home "
-            "Assistant startup; setup was aborted so Home Assistant can "
-            "finish loading. Reload the entry once the thermostat is "
-            "responsive to retry."
+            "Assistant startup; retrying in the background until the "
+            "thermostat responds"
         ) from ex
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -255,6 +260,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Radio Thermostat integration."""
     global _startup_monotonic, _startup_done
+    services.async_setup_services(hass)
     try:
         integration = await async_get_integration(hass, DOMAIN)
         version = integration.version or "unknown"
@@ -264,12 +270,18 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     _startup_monotonic = time.monotonic()
     _startup_done = False
 
-    @callback
-    def _mark_startup_done(_hass: HomeAssistant) -> None:
-        global _startup_done
-        _startup_done = True
+    try:
 
-    hass.async_at_started(_mark_startup_done)
-    services.async_setup_services(hass)
-    await _register_program_card(hass)
+        @callback
+        def _mark_startup_done(_hass: HomeAssistant) -> None:
+            global _startup_done
+            _startup_done = True
+
+        hass.async_at_started(_mark_startup_done)
+    except (AttributeError, TypeError) as ex:
+        _LOGGER.debug("async_at_started unavailable: %s", ex)
+    try:
+        await _register_program_card(hass)
+    except Exception as ex:
+        _LOGGER.warning("Program card setup failed: %s", ex)
     return True

@@ -1,10 +1,18 @@
 {
   "domain": "radiotherm",
   "name": "Radio Thermostat (Extended)",
-  "codeowners": ["@dgerson1"],
+  "codeowners": [
+    "@dgerson1"
+  ],
   "config_flow": true,
-  "connectivity": ["network"],
-  "dependencies": ["http", "frontend"],
+  "connectivity": [
+    "network"
+  ],
+  "dependencies": [
+    "http",
+    "frontend",
+    "lovelace"
+  ],
   "dhcp": [
     {
       "hostname": "thermostat*",
@@ -18,7 +26,11 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/dgerson1/radiotherm/issues",
-  "loggers": ["radiotherm"],
-  "requirements": ["radiotherm==2.1.0"],
-  "version": "0.3.0"
+  "loggers": [
+    "radiotherm"
+  ],
+  "requirements": [
+    "radiotherm==2.1.0"
+  ],
+  "version": "0.3.1"
 }

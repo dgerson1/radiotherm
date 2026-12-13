@@ -38,6 +38,27 @@ def _copy_card(source: Path, target: Path) -> None:
         shutil.copyfile(source, target)
 
 
+async def _async_register_lovelace_resource(
+    hass: HomeAssistant, url: str
+) -> bool:
+    """Register the card as a Lovelace resource (storage-mode dashboards)."""
+    resources = hass.data.get("lovelace", {}).get("resources")
+    if resources is None:
+        return False
+    try:
+        if any(
+            isinstance(item, dict) and item.get("url") == url
+            for item in resources.async_items()
+        ):
+            return True
+        await resources.async_create_item({"res_type": "module", "url": url})
+    except Exception as ex:
+        _LOGGER.debug("Unable to register the Lovelace resource: %s", ex)
+        return False
+    _LOGGER.info("Registered program card as a Lovelace resource: %s", url)
+    return True
+
+
 async def _register_program_card(hass: HomeAssistant) -> None:
     """Serve the program card from the integration and register it."""
     source = Path(__file__).parent / "www" / CARD_FILENAME
@@ -77,6 +98,13 @@ async def _register_program_card(hass: HomeAssistant) -> None:
             "Settings > Dashboards > Resources as a JavaScript module",
             url,
             ex,
+        )
+    if not await _async_register_lovelace_resource(hass, url):
+        _LOGGER.info(
+            "Card not auto-registered with Lovelace; if it still does not load, "
+            "add %s manually via Settings > Dashboards > Resources as a "
+            "JavaScript module",
+            url,
         )
 
 

@@ -310,6 +310,20 @@ def _fetch_day_program(device: Any, mode: str, day: str) -> list[dict[str, Any]]
     except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
         _LOGGER.debug("%s/%s program read failed: %s", mode, day, ex)
         return []
+    if isinstance(raw, dict) and "error" in raw:
+        _LOGGER.warning(
+            "%s/%s program read returned an error: %s", mode, day, raw
+        )
+        return []
+    if isinstance(raw, dict) and not any(
+        key in raw for key in ("hour", "minutes", "minute", "temp", "tstop")
+    ):
+        # Per the API docs a single-day read is also day-keyed, e.g.
+        # {"0": [minutes, temp, ...]}.
+        nested = [
+            value for value in raw.values() if isinstance(value, (list, dict))
+        ]
+        raw = nested[0] if nested else {}
     periods = _periods_from_day(raw)
     if not periods and raw:
         _LOGGER.warning(

@@ -68,21 +68,25 @@ async def _async_call_or_raise_not_ready[_T](
         raise ConfigEntryNotReady(msg) from ex
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
-    """Set up Radio Thermostat from a config entry."""
-    host = entry.data[CONF_HOST]
-    init_coro = async_get_init_data(hass, host)
-    init_data = await _async_call_or_raise_not_ready(init_coro, host)
-    coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
-    await coordinator.async_config_entry_first_refresh()
-
+async def _async_import_device_state(
+    hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator, host: str
+) -> None:
+    """Read the slow program and settings endpoints in the background."""
     # Only set the time if the thermostat is
     # not in hold mode since setting the time
     # clears the hold for some strange design
     # choice
     if not coordinator.data.tstat["hold"]:
-        time_coro = async_set_time(hass, init_data.tstat)
-        await _async_call_or_raise_not_ready(time_coro, host)
+        try:
+            await async_set_time(hass, coordinator.init_data.tstat)
+        except (
+            AttributeError,
+            RadiothermTstatError,
+            TimeoutError,
+            URLError,
+            OSError,
+        ) as ex:
+            _LOGGER.warning("Unable to set the time on %s: %s", host, ex)
 
     for mode in (HEAT, COOL):
         try:
@@ -107,10 +111,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
     ) as ex:
         _LOGGER.warning("Unable to read settings from %s: %s", host, ex)
 
+
+async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
+    """Set up Radio Thermostat from a config entry."""
+    host = entry.data[CONF_HOST]
+    init_coro = async_get_init_data(hass, host)
+    init_data = await _async_call_or_raise_not_ready(init_coro, host)
+    coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
+    await coordinator.async_config_entry_first_refresh()
+
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    entry.async_create_task(
+        hass,
+        _async_import_device_state(hass, coordinator, host),
+        name="radiotherm_initial_import",
+    )
 
 
 async def _async_update_listener(

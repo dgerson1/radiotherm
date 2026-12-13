@@ -28,7 +28,7 @@ async def _async_call_or_raise_not_ready[_T](
     """Call a coro or raise ConfigEntryNotReady."""
     try:
         return await coro
-    except RadiothermTstatError as ex:
+    except (RadiothermTstatError, AttributeError) as ex:
         msg = f"{host} was busy (invalid value returned): {ex}"
         raise ConfigEntryNotReady(msg) from ex
     except TimeoutError as ex:
@@ -58,12 +58,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
     for mode in (HEAT, COOL):
         try:
             await services.async_fetch_program(hass, coordinator, mode)
-        except (RadiothermTstatError, TimeoutError, URLError, OSError) as ex:
+        except (
+            AttributeError,
+            RadiothermTstatError,
+            TimeoutError,
+            URLError,
+            OSError,
+        ) as ex:
             _LOGGER.warning("Unable to read %s program from %s: %s", mode, host, ex)
 
     try:
         await services.async_fetch_settings(hass, coordinator)
-    except (RadiothermTstatError, TimeoutError, URLError, OSError) as ex:
+    except (
+        AttributeError,
+        RadiothermTstatError,
+        TimeoutError,
+        URLError,
+        OSError,
+    ) as ex:
         _LOGGER.warning("Unable to read settings from %s: %s", host, ex)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator

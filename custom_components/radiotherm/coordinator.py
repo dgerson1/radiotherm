@@ -50,7 +50,7 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
         """Update data from the thermostat."""
         try:
             return await async_get_data(self.hass, self.init_data.tstat)
-        except RadiothermTstatError as ex:
+        except (RadiothermTstatError, AttributeError) as ex:
             msg = f"{self._description} was busy (invalid value returned): {ex}"
             raise UpdateFailed(msg) from ex
         except TimeoutError as ex:

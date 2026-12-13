@@ -1,5 +1,6 @@
 """Services for the Radio Thermostat integration."""
 
+import functools
 import json
 import logging
 from typing import Any
@@ -395,47 +396,50 @@ async def async_handle_raw_request(hass: HomeAssistant, call: ServiceCall) -> No
 def async_setup_services(hass: HomeAssistant) -> None:
     """Set up the radiotherm services."""
     hass.services.async_register(
-        DOMAIN, SERVICE_SYNC_TIME, async_handle_sync_time, schema=ENTITY_SCHEMA
+        DOMAIN,
+        SERVICE_SYNC_TIME,
+        functools.partial(async_handle_sync_time, hass),
+        schema=ENTITY_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_REMOTE_TEMP,
-        async_handle_set_remote_temp,
+        functools.partial(async_handle_set_remote_temp, hass),
         schema=SET_REMOTE_TEMP_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_CLEAR_REMOTE_TEMP,
-        async_handle_clear_remote_temp,
+        functools.partial(async_handle_clear_remote_temp, hass),
         schema=ENTITY_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_TEMPORARY_TEMPERATURE,
-        async_handle_set_temporary_temperature,
+        functools.partial(async_handle_set_temporary_temperature, hass),
         schema=SET_TEMPORARY_TEMP_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_PROGRAM,
-        async_handle_set_program,
+        functools.partial(async_handle_set_program, hass),
         schema=SET_PROGRAM_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_GET_PROGRAM,
-        async_handle_get_program,
+        functools.partial(async_handle_get_program, hass),
         schema=GET_PROGRAM_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_GET_SETTINGS,
-        async_handle_get_settings,
+        functools.partial(async_handle_get_settings, hass),
         schema=ENTITY_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
         SERVICE_RAW_REQUEST,
-        async_handle_raw_request,
+        functools.partial(async_handle_raw_request, hass),
         schema=RAW_REQUEST_SCHEMA,
     )

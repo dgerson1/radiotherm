@@ -1,7 +1,9 @@
 """The Radio Thermostat integration."""
 
+import asyncio
 import logging
 import shutil
+import time
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
@@ -12,12 +14,12 @@ from radiotherm.validate import RadiothermTstatError
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.loader import async_get_integration
 
 from . import services
-from .const import COOL, DOMAIN, HEAT
+from .const import COOL, DOMAIN, HEAT, IMPORT_DELAY, REQUEST_PACE
 from .coordinator import RadioThermConfigEntry, RadioThermUpdateCoordinator
 from .data import async_get_init_data
 from .util import async_set_time
@@ -25,6 +27,10 @@ from .util import async_set_time
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
+
+SETUP_TIMEOUT = 60
+_startup_monotonic: float | None = None
+_startup_done = False
 
 CARD_FILENAME = "radiotherm-program-card.js"
 CARD_URL = "/radiotherm-www/" + CARD_FILENAME
@@ -145,6 +151,9 @@ async def _async_import_device_state(
     hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator, host: str
 ) -> None:
     """Read the slow program and settings endpoints in the background."""
+    # Let the thermostat settle after the HA startup request burst; a rapid
+    # sequence of requests can crash these devices.
+    await asyncio.sleep(IMPORT_DELAY)
     # Only set the time if the thermostat is
     # not in hold mode since setting the time
     # clears the hold for some strange design
@@ -162,6 +171,7 @@ async def _async_import_device_state(
             _LOGGER.warning("Unable to set the time on %s: %s", host, ex)
 
     for mode in (HEAT, COOL):
+        await asyncio.sleep(REQUEST_PACE)
         try:
             await services.async_fetch_program(hass, coordinator, mode)
         except (
@@ -173,6 +183,7 @@ async def _async_import_device_state(
         ) as ex:
             _LOGGER.warning("Unable to read %s program from %s: %s", mode, host, ex)
 
+    await asyncio.sleep(REQUEST_PACE)
     try:
         await services.async_fetch_settings(hass, coordinator)
     except (
@@ -189,12 +200,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
     """Set up Radio Thermostat from a config entry."""
     host = entry.data[CONF_HOST]
     _LOGGER.info("Setting up %s for %s", entry.title, host)
-    init_coro = async_get_init_data(hass, host)
-    init_data = await _async_call_or_raise_not_ready(init_coro, host)
-    coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    entry.runtime_data = coordinator
-    await coordinator.async_config_entry_first_refresh()
+    if not _startup_done and _startup_monotonic is not None:
+        elapsed = time.monotonic() - _startup_monotonic
+        remaining = SETUP_TIMEOUT - elapsed
+        if remaining <= 0:
+            raise ConfigEntryError(
+                f"{host} did not respond within {SETUP_TIMEOUT}s during Home "
+                "Assistant startup; setup was aborted so Home Assistant can "
+                "finish loading. Reload the entry once the thermostat is "
+                "responsive to retry."
+            )
+    else:
+        remaining = SETUP_TIMEOUT
+    try:
+        async with asyncio.timeout(remaining):
+            init_coro = async_get_init_data(hass, host)
+            init_data = await _async_call_or_raise_not_ready(init_coro, host)
+            coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
+            hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+            entry.runtime_data = coordinator
+            await coordinator.async_config_entry_first_refresh()
+    except TimeoutError as ex:
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        entry.runtime_data = None
+        raise ConfigEntryError(
+            f"{host} did not respond within {SETUP_TIMEOUT}s during Home "
+            "Assistant startup; setup was aborted so Home Assistant can "
+            "finish loading. Reload the entry once the thermostat is "
+            "responsive to retry."
+        ) from ex
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -220,12 +254,22 @@ async def async_unload_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Radio Thermostat integration."""
+    global _startup_monotonic, _startup_done
     try:
         integration = await async_get_integration(hass, DOMAIN)
         version = integration.version or "unknown"
     except Exception:
         version = "unknown"
     _LOGGER.info("Radio Thermostat (Extended) version %s starting", version)
+    _startup_monotonic = time.monotonic()
+    _startup_done = False
+
+    @callback
+    def _mark_startup_done(_hass: HomeAssistant) -> None:
+        global _startup_done
+        _startup_done = True
+
+    hass.async_at_started(_mark_startup_done)
     services.async_setup_services(hass)
     await _register_program_card(hass)
     return True

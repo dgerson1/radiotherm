@@ -3,6 +3,7 @@
 import functools
 import json
 import logging
+import time
 from typing import Any
 
 import voluptuous as vol
@@ -33,6 +34,7 @@ from .const import (
     EVENT_PROGRAM,
     EVENT_RAW_RESPONSE,
     EVENT_SETTINGS,
+    REQUEST_PACE,
     HEAT,
     MAX_PERIODS,
     SERVICE_CLEAR_REMOTE_TEMP,
@@ -175,7 +177,9 @@ def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -
 def _fetch_settings(device: Any) -> dict[str, Any]:
     """Read the configuration endpoints from the thermostat."""
     settings: dict[str, Any] = {}
-    for key, path in SETTINGS_ENDPOINTS.items():
+    for index, (key, path) in enumerate(SETTINGS_ENDPOINTS.items()):
+        if index:
+            time.sleep(REQUEST_PACE)
         try:
             settings[key] = _raw_request(device, "get", path, {})
         except (
@@ -234,7 +238,12 @@ def _fetch_program(
         week = None
     if isinstance(week, dict):
         return {entry_day: _periods_from_day(week.get(entry_day) or {}) for entry_day in DAYS}
-    return {entry_day: _fetch_day_program(device, mode, entry_day) for entry_day in DAYS}
+    week_by_day: dict[str, list[dict[str, Any]]] = {}
+    for index, entry_day in enumerate(DAYS):
+        if index:
+            time.sleep(REQUEST_PACE)
+        week_by_day[entry_day] = _fetch_day_program(device, mode, entry_day)
+    return week_by_day
 
 
 async def async_handle_sync_time(hass: HomeAssistant, call: ServiceCall) -> None:

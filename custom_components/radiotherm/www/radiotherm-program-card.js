@@ -260,8 +260,7 @@ class RadiothermProgramCard extends HTMLElement {
       mode === "heat" ? this.config.heat_entity : this.config.cool_entity;
     if (override) return override;
     const suffix = `_program_${mode}`;
-    const entities = this._hass?.entities;
-    if (!entities) return null;
+    const entities = this._hass?.entities || {};
     const dev = this._deviceId;
     if (dev) {
       for (const [eid, ent] of Object.entries(entities)) {
@@ -277,7 +276,19 @@ class RadiothermProgramCard extends HTMLElement {
     for (const eid of Object.keys(entities)) {
       if (eid.endsWith(suffix)) return eid;
     }
+    for (const eid of Object.keys(this._hass?.states || {})) {
+      if (eid.endsWith(suffix)) return eid;
+    }
     return null;
+  }
+
+  _programHints() {
+    const ids = Object.keys(this._hass?.states || {});
+    const withProgram = ids.filter((eid) => eid.includes("program"));
+    if (withProgram.length === 0) {
+      return `none among ${ids.length} entities`;
+    }
+    return withProgram.slice(0, 6).join(", ");
   }
 
   _programData(mode) {
@@ -537,7 +548,7 @@ class RadiothermProgramCard extends HTMLElement {
     if (program === null) {
       const reason = this._findSensor(mode)
         ? " — press Refresh to read it from the thermostat"
-        : " — no program sensor found for this device";
+        : ` — no program sensor found for this device. Entities containing "program": ${this._programHints()}`;
       card.append(
         el("div", { class: "empty", text: `No schedule data${reason}.` })
       );

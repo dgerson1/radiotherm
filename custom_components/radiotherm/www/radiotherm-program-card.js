@@ -172,8 +172,28 @@ function pad2(n) {
   return String(n).padStart(2, "0");
 }
 
-function fmtTime(h, m) {
+function timeInputValue(h, m) {
   return `${pad2(h)}:${pad2(m)}`;
+}
+
+function fmtTime(h, m) {
+  const suffix = h < 12 ? "AM" : "PM";
+  let hour = h % 12;
+  if (hour === 0) hour = 12;
+  return `${hour}:${pad2(m)} ${suffix}`;
+}
+
+function fmtReadTime(value) {
+  if (!value) return "never";
+  const date = new Date(value);
+  if (isNaN(date)) return value;
+  return date.toLocaleString([], {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 function fmtPeriod(p) {
@@ -532,7 +552,7 @@ class RadiothermProgramCard extends HTMLElement {
       el(
         "div",
         { class: "meta" },
-        el("span", { text: `Read: ${this._lastRead(mode) || "never"}` }),
+        el("span", { text: `Read: ${fmtReadTime(this._lastRead(mode))}` }),
         this._pollStatus(),
         el("button", {
           class: "small",
@@ -622,7 +642,7 @@ class RadiothermProgramCard extends HTMLElement {
             { class: "period edit-row" },
             el("input", {
               type: "time",
-              value: fmtTime(p.hour, p.minute),
+              value: timeInputValue(p.hour, p.minute),
               onchange: (e) => {
                 const [h, m] = e.target.value.split(":").map(Number);
                 this._updatePeriod(day, i, "hour", h);

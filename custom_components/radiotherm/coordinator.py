@@ -50,9 +50,16 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
         """Update data from the thermostat."""
         try:
             return await async_get_data(self.hass, self.init_data.tstat)
-        except RadiothermTstatError as ex:
-            msg = f"{self._description} was busy (invalid value returned): {ex}"
-            raise UpdateFailed(msg) from ex
+        except (RadiothermTstatError, AttributeError) as ex:
+            # The device answers with an error payload while it is busy,
+            # e.g. during a heating/cooling cycle; keep the last state.
+            if self.data is None:
+                msg = f"{self._description} was busy (invalid value returned): {ex}"
+                raise UpdateFailed(msg) from ex
+            _LOGGER.debug(
+                "%s was busy, keeping previous data: %s", self._description, ex
+            )
+            return self.data
         except TimeoutError as ex:
             msg = f"{self._description}) timed out waiting for a response: {ex}"
             raise UpdateFailed(msg) from ex

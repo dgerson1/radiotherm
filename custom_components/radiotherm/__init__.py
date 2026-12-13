@@ -1,15 +1,19 @@
 """The Radio Thermostat integration."""
 
 import logging
+import shutil
 from collections.abc import Coroutine
+from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 
 from radiotherm.validate import RadiothermTstatError
 
+from homeassistant.components import frontend
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.loader import async_get_integration
 
 from . import services
 from .const import COOL, DOMAIN, HEAT
@@ -21,6 +25,31 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
 
+CARD_FILENAME = "radiotherm-program-card.js"
+CARD_URL = "/local/" + CARD_FILENAME
+
+
+def _copy_card(source: Path, target: Path) -> None:
+    """Copy the card file into the www directory, if needed."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists() or target.read_bytes() != source.read_bytes():
+        shutil.copyfile(source, target)
+
+
+async def _register_program_card(hass: HomeAssistant) -> None:
+    """Install the program card into the www directory and register it."""
+    source = Path(__file__).parent / "www" / CARD_FILENAME
+    if not source.exists():
+        return
+    target = Path(hass.config.path("www")) / CARD_FILENAME
+    try:
+        await hass.async_add_executor_job(_copy_card, source, target)
+    except Exception as ex:
+        _LOGGER.warning("Unable to install the program card: %s", ex)
+        return
+    frontend.add_extra_js_url(hass, CARD_URL)
+    _LOGGER.info("Program card installed at %s and loaded from %s", target, CARD_URL)
+
 
 async def _async_call_or_raise_not_ready[_T](
     coro: Coroutine[Any, Any, _T], host: str
@@ -28,7 +57,7 @@ async def _async_call_or_raise_not_ready[_T](
     """Call a coro or raise ConfigEntryNotReady."""
     try:
         return await coro
-    except RadiothermTstatError as ex:
+    except (RadiothermTstatError, AttributeError) as ex:
         msg = f"{host} was busy (invalid value returned): {ex}"
         raise ConfigEntryNotReady(msg) from ex
     except TimeoutError as ex:
@@ -39,6 +68,50 @@ async def _async_call_or_raise_not_ready[_T](
         raise ConfigEntryNotReady(msg) from ex
 
 
+async def _async_import_device_state(
+    hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator, host: str
+) -> None:
+    """Read the slow program and settings endpoints in the background."""
+    # Only set the time if the thermostat is
+    # not in hold mode since setting the time
+    # clears the hold for some strange design
+    # choice
+    if not coordinator.data.tstat["hold"]:
+        try:
+            await async_set_time(hass, coordinator.init_data.tstat)
+        except (
+            AttributeError,
+            RadiothermTstatError,
+            TimeoutError,
+            URLError,
+            OSError,
+        ) as ex:
+            _LOGGER.warning("Unable to set the time on %s: %s", host, ex)
+
+    for mode in (HEAT, COOL):
+        try:
+            await services.async_fetch_program(hass, coordinator, mode)
+        except (
+            AttributeError,
+            RadiothermTstatError,
+            TimeoutError,
+            URLError,
+            OSError,
+        ) as ex:
+            _LOGGER.warning("Unable to read %s program from %s: %s", mode, host, ex)
+
+    try:
+        await services.async_fetch_settings(hass, coordinator)
+    except (
+        AttributeError,
+        RadiothermTstatError,
+        TimeoutError,
+        URLError,
+        OSError,
+    ) as ex:
+        _LOGGER.warning("Unable to read settings from %s: %s", host, ex)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
     """Set up Radio Thermostat from a config entry."""
     host = entry.data[CONF_HOST]
@@ -47,29 +120,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
     coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
     await coordinator.async_config_entry_first_refresh()
 
-    # Only set the time if the thermostat is
-    # not in hold mode since setting the time
-    # clears the hold for some strange design
-    # choice
-    if not coordinator.data.tstat["hold"]:
-        time_coro = async_set_time(hass, init_data.tstat)
-        await _async_call_or_raise_not_ready(time_coro, host)
-
-    for mode in (HEAT, COOL):
-        try:
-            await services.async_fetch_program(hass, coordinator, mode)
-        except (RadiothermTstatError, TimeoutError, URLError, OSError) as ex:
-            _LOGGER.warning("Unable to read %s program from %s: %s", mode, host, ex)
-
-    try:
-        await services.async_fetch_settings(hass, coordinator)
-    except (RadiothermTstatError, TimeoutError, URLError, OSError) as ex:
-        _LOGGER.warning("Unable to read settings from %s: %s", host, ex)
-
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    entry.async_create_task(
+        hass,
+        _async_import_device_state(hass, coordinator, host),
+        name="radiotherm_initial_import",
+    )
 
 
 async def _async_update_listener(
@@ -87,5 +146,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Radio Thermostat integration."""
+    try:
+        integration = await async_get_integration(hass, DOMAIN)
+        version = integration.version or "unknown"
+    except Exception:
+        version = "unknown"
+    _LOGGER.info("Radio Thermostat (Extended) version %s starting", version)
     services.async_setup_services(hass)
+    await _register_program_card(hass)
     return True

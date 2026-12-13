@@ -169,7 +169,14 @@ def _fetch_settings(device: Any) -> dict[str, Any]:
     for key, path in SETTINGS_ENDPOINTS.items():
         try:
             settings[key] = _raw_request(device, "get", path, {})
-        except (RadiothermTstatError, TimeoutError, URLError, OSError):
+        except (
+            AttributeError,
+            ValueError,
+            RadiothermTstatError,
+            TimeoutError,
+            URLError,
+            OSError,
+        ):
             continue
     return settings
 
@@ -195,15 +202,30 @@ def _periods_from_day(day_data: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _fetch_day_program(device: Any, mode: str, day: str) -> list[dict[str, Any]]:
+    """Read the stored program for a single day from the thermostat."""
+    try:
+        raw = _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
+    except (AttributeError, ValueError, URLError, TimeoutError, OSError):
+        return []
+    if not isinstance(raw, dict):
+        return []
+    return _periods_from_day(raw)
+
+
 def _fetch_program(
     device: Any, mode: str, day: str | None
 ) -> dict[str, list[dict[str, Any]]]:
     """Read the stored program from the thermostat."""
     if day is not None:
-        raw = _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
-        return {day: _periods_from_day(raw)}
-    week = getattr(device, f"program_{mode}")["raw"] or {}
-    return {entry_day: _periods_from_day(week.get(entry_day) or {}) for entry_day in DAYS}
+        return {day: _fetch_day_program(device, mode, day)}
+    try:
+        week = getattr(device, f"program_{mode}")["raw"] or {}
+    except (AttributeError, URLError, TimeoutError, OSError):
+        week = None
+    if isinstance(week, dict):
+        return {entry_day: _periods_from_day(week.get(entry_day) or {}) for entry_day in DAYS}
+    return {entry_day: _fetch_day_program(device, mode, entry_day) for entry_day in DAYS}
 
 
 async def async_handle_sync_time(hass: HomeAssistant, call: ServiceCall) -> None:

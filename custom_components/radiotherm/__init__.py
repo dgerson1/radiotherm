@@ -1,6 +1,7 @@
 """The Radio Thermostat integration."""
 
 import logging
+import shutil
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
@@ -24,30 +25,29 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
 
 CARD_FILENAME = "radiotherm-program-card.js"
-CARD_URL = "/radiotherm-program-card.js"
+CARD_URL = "/local/" + CARD_FILENAME
 
-try:
-    from homeassistant.components.http import StaticPathConfig
-except ImportError:
-    StaticPathConfig = None
+
+def _copy_card(source: Path, target: Path) -> None:
+    """Copy the card file into the www directory, if needed."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists() or target.read_bytes() != source.read_bytes():
+        shutil.copyfile(source, target)
 
 
 async def _register_program_card(hass: HomeAssistant) -> None:
-    """Serve the program card and register it with the frontend."""
-    path = Path(__file__).parent / "www" / CARD_FILENAME
-    if not path.exists():
+    """Install the program card into the www directory and register it."""
+    source = Path(__file__).parent / "www" / CARD_FILENAME
+    if not source.exists():
         return
+    target = Path(hass.config.path("www")) / CARD_FILENAME
     try:
-        if StaticPathConfig is not None:
-            await hass.http.async_register_static_paths(
-                [StaticPathConfig(CARD_URL, str(path), cache_headers=False)]
-            )
-        else:
-            hass.http.register_static_path(CARD_URL, str(path), cache_headers=False)
+        await hass.async_add_executor_job(_copy_card, source, target)
     except Exception as ex:
-        _LOGGER.warning("Unable to serve the program card: %s", ex)
+        _LOGGER.warning("Unable to install the program card: %s", ex)
         return
     frontend.add_extra_js_url(hass, CARD_URL)
+    _LOGGER.info("Program card installed at %s and loaded from %s", target, CARD_URL)
 
 
 async def _async_call_or_raise_not_ready[_T](

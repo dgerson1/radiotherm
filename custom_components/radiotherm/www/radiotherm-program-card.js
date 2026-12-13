@@ -255,29 +255,37 @@ class RadiothermProgramCard extends HTMLElement {
     return this._hass?.entities?.[this.config.entity]?.device_id;
   }
 
+  _programIdMatches(eid, uniqueId, mode) {
+    const a = `_program_${mode}`;
+    const b = `_${mode}_program`;
+    return (
+      eid.endsWith(a) ||
+      eid.endsWith(b) ||
+      (!!uniqueId && (uniqueId.endsWith(a) || uniqueId.endsWith(b)))
+    );
+  }
+
   _findSensor(mode) {
     const override =
       mode === "heat" ? this.config.heat_entity : this.config.cool_entity;
     if (override) return override;
-    const suffix = `_program_${mode}`;
     const entities = this._hass?.entities || {};
     const dev = this._deviceId;
     if (dev) {
       for (const [eid, ent] of Object.entries(entities)) {
         if (
           ent.device_id === dev &&
-          (eid.endsWith(suffix) ||
-            (ent.unique_id && ent.unique_id.endsWith(suffix)))
+          this._programIdMatches(eid, ent.unique_id, mode)
         ) {
           return eid;
         }
       }
     }
-    for (const eid of Object.keys(entities)) {
-      if (eid.endsWith(suffix)) return eid;
+    for (const [eid, ent] of Object.entries(entities)) {
+      if (this._programIdMatches(eid, ent?.unique_id, mode)) return eid;
     }
     for (const eid of Object.keys(this._hass?.states || {})) {
-      if (eid.endsWith(suffix)) return eid;
+      if (this._programIdMatches(eid, null, mode)) return eid;
     }
     return null;
   }

@@ -86,10 +86,10 @@ class RadioThermProgramSensor(RadioThermostatEntity, SensorEntity):
 
     def __init__(self, coordinator: RadioThermUpdateCoordinator, mode: str) -> None:
         """Initialize the program sensor."""
-        super().__init__(coordinator)
         self._mode = mode
         self._attr_unique_id = f"{coordinator.init_data.mac}_program_{mode}"
         self._attr_translation_key = f"program_{mode}"
+        super().__init__(coordinator)
 
     @callback
     @override

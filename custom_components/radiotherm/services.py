@@ -36,6 +36,7 @@ from .const import (
     EVENT_SETTINGS,
     REQUEST_PACE,
     WRITE_VERIFY_DELAY,
+    DAY_READ_ATTEMPTS,
     HEAT,
     MAX_PERIODS,
     SERVICE_CLEAR_REMOTE_TEMP,
@@ -336,16 +337,26 @@ def _periods_from_day(day_data: Any) -> list[dict[str, Any]]:
 
 def _fetch_day_program(device: Any, mode: str, day: str) -> list[dict[str, Any]]:
     """Read the stored program for a single day from the thermostat."""
-    try:
-        raw = _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
-    except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
-        _LOGGER.debug("%s/%s program read failed: %s", mode, day, ex)
-        return []
-    if isinstance(raw, dict) and "error" in raw:
-        _LOGGER.warning(
-            "%s/%s program read returned an error: %s", mode, day, raw
-        )
-        return []
+    raw: Any = None
+    for attempt in range(DAY_READ_ATTEMPTS):
+        try:
+            raw = _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
+        except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+            _LOGGER.debug("%s/%s program read failed: %s", mode, day, ex)
+            return []
+        if not (isinstance(raw, dict) and "error" in raw):
+            break
+        if attempt + 1 < DAY_READ_ATTEMPTS:
+            time.sleep(REQUEST_PACE)
+        else:
+            _LOGGER.warning(
+                "%s/%s program read returned an error after %d attempts: %s",
+                mode,
+                day,
+                DAY_READ_ATTEMPTS,
+                raw,
+            )
+            return []
     if isinstance(raw, dict) and not any(
         key in raw for key in ("hour", "minutes", "minute", "temp", "tstop")
     ):

@@ -183,12 +183,16 @@ def _set_day_program(
     payload = {str(DAYS.index(day)): _flat_day_program(list(periods))}
     try:
         response = device.set_day_program(mode, day, payload)
-        body = response.read().decode("utf-8")
+        body = (
+            response.read().decode("utf-8")
+            if response is not None
+            else ""
+        )
     except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
         raise RadiothermServiceError(
             f"{mode}/{day} program write failed: {ex}"
         ) from ex
-    if "error" in body:
+    if body and "error" in body:
         _LOGGER.warning(
             "%s/%s program write returned an error response: %s",
             mode,
@@ -235,6 +239,8 @@ def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -
         response = device.post(relative_url, json.dumps(payload).encode("utf-8"))
     else:
         response = device.get(relative_url)
+    if response is None:
+        return None
     body = response.read().decode("utf-8")
     try:
         return json.loads(body)

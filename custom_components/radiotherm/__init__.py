@@ -13,6 +13,7 @@ from homeassistant.components import frontend
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.loader import async_get_integration
 
 from . import services
 from .const import COOL, DOMAIN, HEAT
@@ -127,6 +128,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Radio Thermostat integration."""
+    try:
+        integration = await async_get_integration(hass, DOMAIN)
+        version = integration.version or "unknown"
+    except Exception:
+        version = "unknown"
+    _LOGGER.info("Radio Thermostat (Extended) version %s starting", version)
     services.async_setup_services(hass)
     await _register_program_card(hass)
     return True

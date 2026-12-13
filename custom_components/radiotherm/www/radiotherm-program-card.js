@@ -55,6 +55,10 @@ const CSS_TEXT = `
     color: var(--secondary-text-color);
     font-size: 0.85em;
   }
+  .poll.slow {
+    color: var(--warning-color, #ff9800);
+    font-weight: 500;
+  }
   .empty {
     padding: 14px 4px;
     color: var(--secondary-text-color);
@@ -215,6 +219,8 @@ class RadiothermProgramCard extends HTMLElement {
     this._open = {};
     this._saving = {};
     this._signature = null;
+    this._refreshing = null;
+    this._refreshError = null;
   }
 
   setConfig(config) {
@@ -227,6 +233,8 @@ class RadiothermProgramCard extends HTMLElement {
     this._saving = {};
     this._open = {};
     this._signature = null;
+    this._refreshing = null;
+    this._refreshError = null;
     this._render();
   }
 
@@ -285,22 +293,90 @@ class RadiothermProgramCard extends HTMLElement {
     return eid ? this._hass?.states?.[eid]?.state : null;
   }
 
-  _refresh(mode) {
-    this._hass.callService("radiotherm", "get_program", {
-      entity_id: [this.config.entity],
-      mode: mode,
+  _pollStatus() {
+    const poll = this._pollInfo();
+    if (!poll.interval) return null;
+    const backedOff = poll.count > 0;
+    return el("span", {
+      class: backedOff ? "poll slow" : "poll",
+      title: backedOff
+        ? `The thermostat missed ${poll.count} update(s); polling slowed down to recover`
+        : "How often the integration polls the thermostat",
+      text: `Poll: ${poll.interval}s${backedOff ? ` (x${poll.count})` : ""}`,
     });
+  }
+
+  _refresh(mode) {
+    if (this._refreshing) return;
+    if (!this._hass) {
+      this._refreshError = "Home Assistant connection not ready yet";
+      this._render();
+      return;
+    }
+    this._refreshing = mode;
+    this._refreshError = null;
+    this._render();
+    const done = (err) => {
+      this._refreshing = null;
+      if (err) {
+        this._refreshError = String((err && err.message) || err);
+      }
+      this._update();
+      this._render();
+    };
+    try {
+      if (typeof this._hass.callService === "function") {
+        Promise.resolve(
+          this._hass.callService("radiotherm", "get_program", {
+            entity_id: [this.config.entity],
+            mode: mode,
+          })
+        )
+          .then(() => done())
+          .catch((err) => done(err));
+      } else if (
+        this._hass.connection &&
+        typeof this._hass.connection.sendMessagePromise === "function"
+      ) {
+        this._hass.connection
+          .sendMessagePromise({
+            type: "call_service",
+            domain: "radiotherm",
+            service: "get_program",
+            target: { entity_id: [this.config.entity] },
+            return_response: false,
+          })
+          .then(() => done())
+          .catch((err) => done(err));
+      } else {
+        done("No service-call method available in this frontend");
+      }
+    } catch (err) {
+      done(err);
+    }
+  }
+
+  _pollInfo() {
+    const attrs = this._hass?.states?.[this.config.entity]?.attributes;
+    if (!attrs) return { interval: null, count: 0 };
+    return {
+      interval: attrs.polling_interval ?? null,
+      count: attrs.polling_backoff ?? 0,
+    };
   }
 
   _update() {
     if (!this._hass || !this.config) return;
     const heat = this._programData("heat");
     const cool = this._programData("cool");
+    const poll = this._pollInfo();
     const signature = JSON.stringify([
       heat,
       cool,
       this._lastRead("heat"),
       this._lastRead("cool"),
+      poll.interval,
+      poll.count,
     ]);
     if (signature !== this._signature) {
       this._signature = signature;
@@ -438,14 +514,25 @@ class RadiothermProgramCard extends HTMLElement {
         "div",
         { class: "meta" },
         el("span", { text: `Read: ${this._lastRead(mode) || "never"}` }),
+        this._pollStatus(),
         el("button", {
           class: "small",
-          text: "Refresh",
+          text: this._refreshing === mode ? "Reading\u2026" : "Refresh",
           title: "Re-read the schedule from the thermostat",
           onclick: () => this._refresh(mode),
+          disabled: this._refreshing === mode,
         })
       )
     );
+
+    if (this._refreshError) {
+      card.append(
+        el("div", {
+          class: "empty",
+          text: `Refresh failed: ${this._refreshError}`,
+        })
+      );
+    }
 
     if (program === null) {
       const reason = this._findSensor(mode)

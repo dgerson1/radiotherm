@@ -21,9 +21,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    ATTR_BACKOFF,
     ATTR_FAN_ACTION,
     ATTR_HOLD,
     ATTR_OVERRIDE,
+    ATTR_POLL_INTERVAL,
     ATTR_PROGRAM_MODE,
     CONF_HOLD_TEMP,
 )
@@ -162,6 +164,10 @@ class RadioThermostat(RadioThermostatEntity, ClimateEntity):
             ATTR_FAN_ACTION: CODE_TO_FAN_STATE[data["fstate"]],
             ATTR_HOLD: bool(data["hold"]),
             ATTR_OVERRIDE: bool(data.get("override", 0)),
+            ATTR_POLL_INTERVAL: round(
+                self.coordinator.update_interval.total_seconds()
+            ),
+            ATTR_BACKOFF: self.coordinator.backoff_count,
         }
         if isinstance(self.device, radiotherm.thermostat.CT80):
             self._attr_extra_state_attributes[ATTR_PROGRAM_MODE] = data["program_mode"]

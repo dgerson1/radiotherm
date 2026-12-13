@@ -9,6 +9,7 @@ const DAY_LABELS = {
   sun: "Sunday",
 };
 const MAX_PERIODS = 4;
+const WRITE_PACE_MS = 1500;
 
 const CSS_TEXT = `
   ha-card {
@@ -54,6 +55,16 @@ const CSS_TEXT = `
     margin: 6px 0 4px;
     color: var(--secondary-text-color);
     font-size: 0.85em;
+  }
+  .batch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--secondary-background-color, #f5f5f5);
+    font-size: 0.9em;
   }
   .poll.slow {
     color: var(--warning-color, #ff9800);
@@ -237,7 +248,10 @@ class RadiothermProgramCard extends HTMLElement {
     this._mode = "heat";
     this._edit = {};
     this._open = {};
-    this._saving = {};
+    this._staged = { heat: {}, cool: {} };
+    this._writing = false;
+    this._writingProgress = null;
+    this._batchError = null;
     this._signature = null;
     this._refreshing = null;
     this._refreshError = null;
@@ -250,8 +264,11 @@ class RadiothermProgramCard extends HTMLElement {
     this.config = config;
     this._mode = "heat";
     this._edit = {};
-    this._saving = {};
+    this._staged = { heat: {}, cool: {} };
     this._open = {};
+    this._writing = false;
+    this._writingProgress = null;
+    this._batchError = null;
     this._signature = null;
     this._refreshing = null;
     this._refreshError = null;
@@ -424,6 +441,7 @@ class RadiothermProgramCard extends HTMLElement {
   }
 
   _setMode(mode) {
+    if (this._writing) return;
     this._mode = mode;
     this._render();
   }
@@ -434,8 +452,12 @@ class RadiothermProgramCard extends HTMLElement {
   }
 
   _startEdit(day, periods) {
-    const src =
-      periods && periods.length ? periods : [{ hour: 6, minute: 0, temp: 70 }];
+    const staged = (this._staged[this._mode] || {})[day];
+    const src = staged && staged.length
+      ? staged
+      : periods && periods.length
+        ? periods
+        : [{ hour: 6, minute: 0, temp: 70 }];
     const copy = src.slice(0, MAX_PERIODS).map((p) => ({ ...p }));
     while (copy.length < 1) copy.push({ hour: 6, minute: 0, temp: 70 });
     this._edit = { ...this._edit, [day]: copy };
@@ -450,7 +472,7 @@ class RadiothermProgramCard extends HTMLElement {
     this._render();
   }
 
-  _saveDay(day) {
+  _applyDay(day) {
     const periods = (this._edit[day] || []).map((p) => ({
       hour: Number(p.hour),
       minute: Number(p.minute),
@@ -458,24 +480,93 @@ class RadiothermProgramCard extends HTMLElement {
     }));
     if (periods.length === 0) return;
     const mode = this._mode;
-    this._saving = { ...this._saving, [day]: true };
+    this._staged = {
+      ...this._staged,
+      [mode]: { ...(this._staged[mode] || {}), [day]: periods },
+    };
+    const edit = { ...this._edit };
+    delete edit[day];
+    this._edit = edit;
     this._render();
-    this._hass
-      .callService("radiotherm", "set_program", {
-        entity_id: [this.config.entity],
-        mode: mode,
-        day: day,
-        periods: periods,
+  }
+
+  _discardStaged() {
+    if (this._writing) return;
+    this._staged = { ...this._staged, [this._mode]: {} };
+    this._batchError = null;
+    this._render();
+  }
+
+  async _writeStaged() {
+    const mode = this._mode;
+    const staged = this._staged[mode] || {};
+    const days = Object.keys(staged);
+    if (!days.length || this._writing) return;
+    this._writing = true;
+    this._batchError = null;
+    this._render();
+    for (let i = 0; i < days.length; i++) {
+      const day = days[i];
+      this._writingProgress = { done: i, total: days.length, day };
+      this._render();
+      try {
+        await this._hass.callService("radiotherm", "set_program", {
+          entity_id: [this.config.entity],
+          mode: mode,
+          day: day,
+          periods: staged[day],
+        });
+      } catch (err) {
+        this._writing = false;
+        this._writingProgress = null;
+        this._batchError = `Failed to write ${DAY_LABELS[day]}: ${
+          String((err && err.message) || err)
+        }`;
+        this._render();
+        return;
+      }
+      if (i < days.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, WRITE_PACE_MS));
+      }
+    }
+    this._writing = false;
+    this._writingProgress = null;
+    this._staged = { ...this._staged, [mode]: {} };
+    this._render();
+    setTimeout(() => this._refresh(mode), 3000);
+  }
+
+  _batchBar(stagedDays) {
+    if (this._writing) {
+      const progress = this._writingProgress;
+      return el(
+        "div",
+        { class: "batch" },
+        el("span", {
+          text: progress
+            ? `Writing ${DAY_LABELS[progress.day]} (${progress.done + 1}/${progress.total})\u2026`
+            : "Writing\u2026",
+        })
+      );
+    }
+    return el(
+      "div",
+      { class: "batch" },
+      el("span", {
+        text: `${stagedDays.length} day${stagedDays.length > 1 ? "s" : ""} changed \u2014 not written yet`,
+      }),
+      el("span", { class: "spacer" }),
+      el("button", {
+        class: "small",
+        text: "Discard",
+        onclick: () => this._discardStaged(),
+      }),
+      el("button", {
+        class: "small primary",
+        text: "Done",
+        onclick: () => this._writeStaged(),
       })
-      .then(() => {
-        setTimeout(() => this._refresh(mode), 3000);
-      })
-      .finally(() => {
-        const saving = { ...this._saving };
-        delete saving[day];
-        this._saving = saving;
-        this._cancelEdit(day);
-      });
+    );
   }
 
   _updatePeriod(day, index, field, value) {
@@ -500,7 +591,7 @@ class RadiothermProgramCard extends HTMLElement {
   }
 
   _isEdited(day, periods) {
-    const e = this._edit[day];
+    const e = (this._staged[this._mode] || {})[day];
     if (!e) return false;
     const a = periods || [];
     if (e.length !== a.length) return true;
@@ -573,6 +664,14 @@ class RadiothermProgramCard extends HTMLElement {
       );
     }
 
+    const stagedDays = Object.keys(this._staged[mode] || {});
+    if (stagedDays.length || this._writing) {
+      card.append(this._batchBar(stagedDays));
+    }
+    if (this._batchError) {
+      card.append(el("div", { class: "empty", text: this._batchError }));
+    }
+
     if (program === null) {
       const reason = this._findSensor(mode)
         ? " — press Refresh to read it from the thermostat"
@@ -605,7 +704,7 @@ class RadiothermProgramCard extends HTMLElement {
   _renderDay(day, periods) {
     const editing = this._edit[day] !== undefined;
     const open = this._open[day] || editing;
-    const saving = !!this._saving[day];
+    const staged = (this._staged[this._mode] || {})[day];
     const changed = this._isEdited(day, periods);
 
     let headExtra;
@@ -633,7 +732,7 @@ class RadiothermProgramCard extends HTMLElement {
     if (!open) return dayEl;
 
     const body = el("div", { class: "day-body" });
-    const shown = editing ? this._edit[day] : periods || [];
+    const shown = editing ? this._edit[day] : staged || periods || [];
     shown.forEach((p, i) => {
       if (editing) {
         body.append(
@@ -689,9 +788,9 @@ class RadiothermProgramCard extends HTMLElement {
         }),
         el("button", {
           class: "small primary",
-          text: saving ? "Saving…" : "Save",
-          disabled: saving || (this._edit[day] || []).length === 0,
-          onclick: () => this._saveDay(day),
+          text: "OK",
+          disabled: (this._edit[day] || []).length === 0,
+          onclick: () => this._applyDay(day),
         })
       );
     } else {

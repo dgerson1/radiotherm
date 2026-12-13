@@ -200,30 +200,68 @@ def _set_temporary_auto(device: Any, temperature: float) -> None:
     device.it_cool = temperature
 
 
-def _periods_from_day(day_data: dict[str, Any]) -> list[dict[str, Any]]:
+def _preview(value: Any, limit: int = 400) -> str:
+    """Return a truncated repr for diagnostics."""
+    try:
+        return repr(value)[:limit]
+    except Exception:
+        return "<unrepresentable>"
+
+
+def _periods_from_day(day_data: Any) -> list[dict[str, Any]]:
     """Convert a raw device program day into a list of periods."""
-    hours = day_data.get("hour") or []
-    minutes = day_data.get("minutes") or []
-    temps = day_data.get("temp") or []
-    return [
-        {
-            ATTR_HOUR: hours[index],
-            ATTR_MINUTE: minutes[index],
-            ATTR_TEMP: temps[index],
-        }
-        for index in range(min(len(hours), len(minutes), len(temps)))
-    ]
+    if isinstance(day_data, dict):
+        hours = day_data.get("hour") or []
+        minutes = day_data.get("minutes") or day_data.get("minute") or []
+        temps = day_data.get("temp") or day_data.get("tstop") or []
+        return [
+            {
+                ATTR_HOUR: hours[index],
+                ATTR_MINUTE: minutes[index],
+                ATTR_TEMP: temps[index],
+            }
+            for index in range(min(len(hours), len(minutes), len(temps)))
+        ]
+    if isinstance(day_data, list):
+        periods: list[dict[str, Any]] = []
+        for entry in day_data:
+            if isinstance(entry, dict):
+                hour = entry.get("hour")
+                minute = entry.get("minute", entry.get("minutes"))
+                temp = entry.get("temp")
+                if hour is None or minute is None:
+                    continue
+                periods.append(
+                    {ATTR_HOUR: hour, ATTR_MINUTE: minute, ATTR_TEMP: temp}
+                )
+            elif isinstance(entry, (list, tuple)) and len(entry) >= 3:
+                periods.append(
+                    {
+                        ATTR_HOUR: entry[0],
+                        ATTR_MINUTE: entry[1],
+                        ATTR_TEMP: entry[2],
+                    }
+                )
+        return periods
+    return []
 
 
 def _fetch_day_program(device: Any, mode: str, day: str) -> list[dict[str, Any]]:
     """Read the stored program for a single day from the thermostat."""
     try:
         raw = _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
-    except (AttributeError, ValueError, URLError, TimeoutError, OSError):
+    except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+        _LOGGER.debug("%s/%s program read failed: %s", mode, day, ex)
         return []
-    if not isinstance(raw, dict):
-        return []
-    return _periods_from_day(raw)
+    periods = _periods_from_day(raw)
+    if not periods and raw:
+        _LOGGER.warning(
+            "%s/%s program read returned data but no usable periods: %s",
+            mode,
+            day,
+            _preview(raw),
+        )
+    return periods
 
 
 def _fetch_program(
@@ -234,10 +272,21 @@ def _fetch_program(
         return {day: _fetch_day_program(device, mode, day)}
     try:
         week = getattr(device, f"program_{mode}")["raw"] or {}
-    except (AttributeError, URLError, TimeoutError, OSError):
+    except (AttributeError, URLError, TimeoutError, OSError) as ex:
+        _LOGGER.debug("%s week program read failed, using per-day reads: %s", mode, ex)
         week = None
     if isinstance(week, dict):
-        return {entry_day: _periods_from_day(week.get(entry_day) or {}) for entry_day in DAYS}
+        result = {
+            entry_day: _periods_from_day(week.get(entry_day) or {})
+            for entry_day in DAYS
+        }
+        if week and not any(result.values()):
+            _LOGGER.warning(
+                "Program %s week read returned data but no usable periods: %s",
+                mode,
+                _preview(week),
+            )
+        return result
     week_by_day: dict[str, list[dict[str, Any]]] = {}
     for index, entry_day in enumerate(DAYS):
         if index:

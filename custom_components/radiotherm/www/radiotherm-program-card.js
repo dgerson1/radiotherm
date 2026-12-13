@@ -561,6 +561,18 @@ class RadiothermProgramCard extends HTMLElement {
         el("div", { class: "empty", text: `No schedule data${reason}.` })
       );
     } else {
+      const hasPeriods = DAYS.some((day) => (program[day] || []).length > 0);
+      if (!hasPeriods) {
+        card.append(
+          el("div", {
+            class: "empty",
+            text:
+              "The thermostat returned an all-empty schedule \u2014 check the " +
+              "Home Assistant log for the raw-format warning from this " +
+              "integration.",
+          })
+        );
+      }
       const days = el("div", { class: "days" });
       for (const day of DAYS) {
         days.append(this._renderDay(day, program[day]));

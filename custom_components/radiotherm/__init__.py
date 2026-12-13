@@ -1,5 +1,6 @@
 """The Radio Thermostat integration."""
 
+import logging
 from collections.abc import Coroutine
 from typing import Any
 from urllib.error import URLError
@@ -11,9 +12,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from . import services
+from .const import COOL, HEAT
 from .coordinator import RadioThermConfigEntry, RadioThermUpdateCoordinator
 from .data import async_get_init_data
 from .util import async_set_time
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
 
@@ -50,6 +54,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
     if not coordinator.data.tstat["hold"]:
         time_coro = async_set_time(hass, init_data.tstat)
         await _async_call_or_raise_not_ready(time_coro, host)
+
+    for mode in (HEAT, COOL):
+        try:
+            await services.async_fetch_program(hass, coordinator, mode)
+        except (RadiothermTstatError, TimeoutError, URLError, OSError) as ex:
+            _LOGGER.warning("Unable to read %s program from %s: %s", mode, host, ex)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.runtime_data = coordinator

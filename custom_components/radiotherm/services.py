@@ -260,17 +260,35 @@ async def async_handle_set_program(hass: HomeAssistant, call: ServiceCall) -> No
         await coordinator.async_request_refresh()
 
 
+async def async_fetch_program(
+    hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator, mode: str
+) -> dict[str, list[dict[str, Any]]]:
+    """Read the stored week program for a mode from the thermostat."""
+    device = coordinator.init_data.tstat
+    program = await hass.async_add_executor_job(_fetch_program, device, mode, None)
+    coordinator.program[mode] = {
+        "week": program,
+        "fetched_at": dt_util.now().isoformat(timespec="seconds"),
+    }
+    return program
+
+
 async def async_handle_get_program(hass: HomeAssistant, call: ServiceCall) -> None:
     """Read the stored program from the thermostat."""
     mode = call.data[ATTR_MODE]
     day = call.data.get(ATTR_DAY)
     for coordinator in _for_each_entity(hass, call):
-        device = coordinator.init_data.tstat
-        program = await hass.async_add_executor_job(_fetch_program, device, mode, day)
-        coordinator.program[mode] = {
-            "week": program,
-            "fetched_at": dt_util.now().isoformat(timespec="seconds"),
-        }
+        if day is None:
+            program = await async_fetch_program(hass, coordinator, mode)
+        else:
+            device = coordinator.init_data.tstat
+            program = await hass.async_add_executor_job(
+                _fetch_program, device, mode, day
+            )
+            coordinator.program[mode] = {
+                "week": program,
+                "fetched_at": dt_util.now().isoformat(timespec="seconds"),
+            }
         hass.bus.async_fire(
             EVENT_PROGRAM,
             {

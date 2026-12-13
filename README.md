@@ -99,6 +99,8 @@ Read the schedule currently stored on the thermostat. Omit `day` to read the who
 
 Each call fires a `radiotherm_program` event and updates the **Heat program** / **Cool program** diagnostic sensors (full week in the `program` attribute, state = time of last read).
 
+Both schedules are also imported automatically from the thermostat during the initial setup of the integration, so the sensors are populated as soon as the device is set up. If the device is busy or unreachable at that moment, the import is skipped with a warning in the log and can be repeated any time with `get_program`.
+
 ```yaml
 service: radiotherm.get_program
 data:

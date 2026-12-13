@@ -182,7 +182,7 @@ async def _async_import_device_state(
     # not in hold mode since setting the time
     # clears the hold for some strange design
     # choice
-    if not coordinator.data.tstat["hold"]:
+    if coordinator.data is not None and not coordinator.data.tstat["hold"]:
         try:
             await async_set_time(hass, coordinator.init_data.tstat)
         except (
@@ -254,6 +254,10 @@ async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry)
                 hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
                 entry.runtime_data = coordinator
                 await coordinator.async_refresh()
+                if coordinator.data is None:
+                    raise ConfigEntryNotReady(
+                        f"{host} did not return data on the first refresh"
+                    )
             break
         except Exception as ex:
             hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)

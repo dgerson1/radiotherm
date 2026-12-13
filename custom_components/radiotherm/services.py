@@ -119,8 +119,16 @@ def _get_coordinator(
         raise RadiothermServiceError(f"{entity_id} has no config entry")
     coordinator = hass.data.get(DOMAIN, {}).get(registry_entry.config_entry_id)
     if coordinator is None:
+        entry_state = "unknown"
+        config_entry = hass.config_entries.async_get_entry(
+            registry_entry.config_entry_id
+        )
+        if config_entry is not None:
+            entry_state = str(config_entry.state)
         raise RadiothermServiceError(
-            f"{entity_id} belongs to an unloaded {DOMAIN} config entry"
+            f"{entity_id} belongs to a {DOMAIN} config entry that is not "
+            f"loaded yet (state: {entry_state}); the thermostat may still be "
+            "starting up, try again in a moment"
         )
     return coordinator
 

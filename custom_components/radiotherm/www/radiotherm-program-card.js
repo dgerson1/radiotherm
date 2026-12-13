@@ -251,16 +251,23 @@ class RadiothermProgramCard extends HTMLElement {
     const override =
       mode === "heat" ? this.config.heat_entity : this.config.cool_entity;
     if (override) return override;
+    const suffix = `_program_${mode}`;
+    const entities = this._hass?.entities;
+    if (!entities) return null;
     const dev = this._deviceId;
-    if (!dev || !this._hass?.entities) return null;
-    for (const [eid, ent] of Object.entries(this._hass.entities)) {
-      if (
-        ent.device_id === dev &&
-        ent.unique_id &&
-        ent.unique_id.endsWith(`_program_${mode}`)
-      ) {
-        return eid;
+    if (dev) {
+      for (const [eid, ent] of Object.entries(entities)) {
+        if (
+          ent.device_id === dev &&
+          (eid.endsWith(suffix) ||
+            (ent.unique_id && ent.unique_id.endsWith(suffix)))
+        ) {
+          return eid;
+        }
       }
+    }
+    for (const eid of Object.keys(entities)) {
+      if (eid.endsWith(suffix)) return eid;
     }
     return null;
   }

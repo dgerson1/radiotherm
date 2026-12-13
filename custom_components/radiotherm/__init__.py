@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import shutil
-import time
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
@@ -14,7 +13,7 @@ from radiotherm.validate import RadiothermTstatError
 
 from homeassistant.components import frontend
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.loader import async_get_integration
 
@@ -34,8 +33,9 @@ except ImportError:
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
 
 SETUP_TIMEOUT = 60
-_startup_monotonic: float | None = None
-_startup_done = False
+SETUP_RETRY_MIN = 10
+SETUP_RETRY_MAX = 300
+_setup_tasks: dict[str, asyncio.Task] = {}
 
 CARD_FILENAME = "radiotherm-program-card.js"
 CARD_URL = "/radiotherm-www/" + CARD_FILENAME
@@ -218,46 +218,65 @@ async def _async_import_device_state(
         _LOGGER.warning("Unable to read settings from %s: %s", host, ex)
 
 
+async def _async_wait_started(hass: HomeAssistant) -> None:
+    """Wait until Home Assistant has finished starting up."""
+    if getattr(hass, "is_started", True):
+        return
+    started = asyncio.Event()
+    try:
+        hass.async_at_started(lambda _hass: started.set())
+    except (AttributeError, TypeError) as ex:
+        _LOGGER.debug("async_at_started unavailable: %s", ex)
+        return
+    await started.wait()
+
+
+async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
+    """Contact the thermostat and finish setup once Home Assistant is started."""
+    host = entry.data[CONF_HOST]
+    await _async_wait_started(hass)
+    attempt = 0
+    while True:
+        try:
+            async with asyncio.timeout(SETUP_TIMEOUT):
+                init_coro = async_get_init_data(hass, host)
+                init_data = await _async_call_or_raise_not_ready(init_coro, host)
+                coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
+                hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+                entry.runtime_data = coordinator
+                await coordinator.async_config_entry_first_refresh()
+            await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+            entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+            _setup_tasks.pop(entry.entry_id, None)
+            entry.async_create_task(
+                hass,
+                _async_import_device_state(hass, coordinator, host),
+                name="radiotherm_initial_import",
+            )
+            _LOGGER.info("%s is ready; radiotherm entities are now available", host)
+            return
+        except (ConfigEntryNotReady, TimeoutError) as ex:
+            hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+            entry.runtime_data = None
+            delay = min(SETUP_RETRY_MIN * 2**attempt, SETUP_RETRY_MAX)
+            attempt += 1
+            _LOGGER.warning(
+                "%s is not ready (%s); retrying in %d seconds", host, ex, delay
+            )
+            await asyncio.sleep(delay)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
-    """Set up Radio Thermostat from a config entry."""
+    """Set up Radio Thermostat from a config entry without device I/O."""
     services.async_setup_services(hass)
     host = entry.data[CONF_HOST]
     _LOGGER.info("Setting up %s for %s", entry.title, host)
-    if not _startup_done and _startup_monotonic is not None:
-        elapsed = time.monotonic() - _startup_monotonic
-        remaining = SETUP_TIMEOUT - elapsed
-        if remaining <= 0:
-            raise ConfigEntryNotReady(
-                f"{host} did not respond within {SETUP_TIMEOUT}s during Home "
-                "Assistant startup; retrying in the background until the "
-                "thermostat responds"
-            )
-    else:
-        remaining = SETUP_TIMEOUT
-    try:
-        async with asyncio.timeout(remaining):
-            init_coro = async_get_init_data(hass, host)
-            init_data = await _async_call_or_raise_not_ready(init_coro, host)
-            coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
-            hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-            entry.runtime_data = coordinator
-            await coordinator.async_config_entry_first_refresh()
-    except TimeoutError as ex:
-        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-        entry.runtime_data = None
-        raise ConfigEntryNotReady(
-            f"{host} did not respond within {SETUP_TIMEOUT}s during Home "
-            "Assistant startup; retrying in the background until the "
-            "thermostat responds"
-        ) from ex
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    entry.async_create_task(
+    task = entry.async_create_task(
         hass,
-        _async_import_device_state(hass, coordinator, host),
-        name="radiotherm_initial_import",
+        _async_setup_device(hass, entry),
+        name="radiotherm_device_setup",
     )
+    _setup_tasks[entry.entry_id] = task
 
 
 async def _async_update_listener(
@@ -269,13 +288,15 @@ async def _async_update_listener(
 
 async def async_unload_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
     """Unload a config entry."""
+    setup_task = _setup_tasks.pop(entry.entry_id, None)
+    if setup_task is not None and not setup_task.done():
+        setup_task.cancel()
     await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Radio Thermostat integration."""
-    global _startup_monotonic, _startup_done
     services.async_setup_services(hass)
     try:
         integration = await async_get_integration(hass, DOMAIN)
@@ -283,19 +304,6 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     except Exception:
         version = "unknown"
     _LOGGER.info("Radio Thermostat (Extended) version %s starting", version)
-    _startup_monotonic = time.monotonic()
-    _startup_done = False
-
-    try:
-
-        @callback
-        def _mark_startup_done(_hass: HomeAssistant) -> None:
-            global _startup_done
-            _startup_done = True
-
-        hass.async_at_started(_mark_startup_done)
-    except (AttributeError, TypeError) as ex:
-        _LOGGER.debug("async_at_started unavailable: %s", ex)
     try:
         await _register_program_card(hass)
     except Exception as ex:

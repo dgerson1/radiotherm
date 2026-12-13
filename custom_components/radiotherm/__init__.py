@@ -10,6 +10,7 @@ from urllib.error import URLError
 from radiotherm.validate import RadiothermTstatError
 
 from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -26,7 +27,8 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
 
 CARD_FILENAME = "radiotherm-program-card.js"
-CARD_URL = "/local/" + CARD_FILENAME
+CARD_URL = "/radiotherm-www/" + CARD_FILENAME
+LOCAL_CARD_URL = "/local/" + CARD_FILENAME
 
 
 def _copy_card(source: Path, target: Path) -> None:
@@ -37,31 +39,43 @@ def _copy_card(source: Path, target: Path) -> None:
 
 
 async def _register_program_card(hass: HomeAssistant) -> None:
-    """Install the program card into the www directory and register it."""
+    """Serve the program card from the integration and register it."""
     source = Path(__file__).parent / "www" / CARD_FILENAME
     if not source.exists():
         _LOGGER.warning(
             "Program card source file not found at %s; the installation is "
-            "incomplete. Copy the file manually into config/www/",
+            "incomplete",
             source,
         )
         return
-    target = Path(hass.config.path("www")) / CARD_FILENAME
+    url = CARD_URL
     try:
-        await hass.async_add_executor_job(_copy_card, source, target)
-    except Exception as ex:
-        _LOGGER.warning("Unable to install the program card: %s", ex)
-        return
-    _LOGGER.info(
-        "Program card installed at %s (served from %s)", target, CARD_URL
-    )
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL.rsplit("/", 1)[0], str(source.parent), False)]
+        )
+        _LOGGER.info("Program card served from %s", CARD_URL)
+    except (AttributeError, TypeError, ImportError) as ex:
+        _LOGGER.warning(
+            "Could not serve the card from %s: %s; falling back to %s",
+            CARD_URL,
+            ex,
+            LOCAL_CARD_URL,
+        )
+        target = Path(hass.config.path("www")) / CARD_FILENAME
+        try:
+            await hass.async_add_executor_job(_copy_card, source, target)
+        except Exception as copy_ex:
+            _LOGGER.warning("Unable to install the program card: %s", copy_ex)
+            return
+        url = LOCAL_CARD_URL
+        _LOGGER.info("Program card installed at %s (served from %s)", target, url)
     try:
-        frontend.add_extra_js_url(hass, CARD_URL)
+        frontend.add_extra_js_url(hass, url)
     except (AttributeError, TypeError) as ex:
         _LOGGER.warning(
             "Could not auto-load %s with the frontend: %s. Add it manually via "
             "Settings > Dashboards > Resources as a JavaScript module",
-            CARD_URL,
+            url,
             ex,
         )
 

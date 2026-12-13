@@ -4,6 +4,7 @@
   "codeowners": ["@dgerson1"],
   "config_flow": true,
   "connectivity": ["network"],
+  "dependencies": ["http", "frontend"],
   "dhcp": [
     {
       "hostname": "thermostat*",
@@ -19,5 +20,5 @@
   "issue_tracker": "https://github.com/dgerson1/radiotherm/issues",
   "loggers": ["radiotherm"],
   "requirements": ["radiotherm==2.1.0"],
-  "version": "0.2.9"
+  "version": "0.3.0"
 }

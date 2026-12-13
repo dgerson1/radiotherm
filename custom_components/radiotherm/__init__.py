@@ -83,6 +83,9 @@ async def _async_register_lovelace_resource(
             if isinstance(item, dict)
             and str(item.get("url", "")).split("?", 1)[0] == base
         ]
+        if any(str(item.get("url", "")) == url for item in stale):
+            _LOGGER.debug("Lovelace resource for %s is already current", url)
+            return True
         for item in stale:
             item_id = item.get("id")
             if item_id is not None:

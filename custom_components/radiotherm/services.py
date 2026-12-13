@@ -35,6 +35,7 @@ from .const import (
     EVENT_RAW_RESPONSE,
     EVENT_SETTINGS,
     REQUEST_PACE,
+    WRITE_VERIFY_DELAY,
     HEAT,
     MAX_PERIODS,
     SERVICE_CLEAR_REMOTE_TEMP,
@@ -181,24 +182,48 @@ def _set_day_program(
     wanted = _program_tuples(list(periods))
     payload = {str(DAYS.index(day)): _flat_day_program(list(periods))}
     try:
-        device.set_day_program(mode, day, payload)
+        response = device.set_day_program(mode, day, payload)
+        body = response.read().decode("utf-8")
     except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
         raise RadiothermServiceError(
             f"{mode}/{day} program write failed: {ex}"
         ) from ex
-    try:
-        readback = _periods_from_day(
-            _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
-        )
-    except (AttributeError, ValueError, URLError, TimeoutError, OSError):
-        return
-    if _program_tuples(readback)[: len(wanted)] != wanted:
+    if "error" in body:
         _LOGGER.warning(
-            "%s/%s program readback does not match after write: %s",
+            "%s/%s program write returned an error response: %s",
             mode,
             day,
-            _preview(readback),
+            _preview(body),
         )
+    url = f"tstat/program/{mode}/{day}"
+    for attempt in range(3):
+        time.sleep(WRITE_VERIFY_DELAY if attempt == 0 else REQUEST_PACE)
+        try:
+            raw = _raw_request(device, "get", url, {})
+        except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+            _LOGGER.debug("%s/%s verify read failed: %s", mode, day, ex)
+            continue
+        if isinstance(raw, dict) and "error" in raw:
+            _LOGGER.debug("%s/%s verify read was busy: %s", mode, day, raw)
+            continue
+        readback = _periods_from_day(raw)
+        if not readback:
+            continue
+        if _program_tuples(readback)[: len(wanted)] != wanted:
+            _LOGGER.warning(
+                "%s/%s program readback does not match after write: %s",
+                mode,
+                day,
+                _preview(readback),
+            )
+        return
+    _LOGGER.info(
+        "%s/%s program could not be verified after write (device busy or "
+        "slow); the card will show the stored schedule after the next "
+        "refresh",
+        mode,
+        day,
+    )
 
 
 def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -> Any:

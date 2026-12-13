@@ -56,5 +56,6 @@ DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MAX_PERIODS = 4
 
 REQUEST_PACE = 0.3
+WRITE_VERIFY_DELAY = 1.5
 
 IMPORT_DELAY = 60

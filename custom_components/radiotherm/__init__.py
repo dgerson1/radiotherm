@@ -40,6 +40,11 @@ async def _register_program_card(hass: HomeAssistant) -> None:
     """Install the program card into the www directory and register it."""
     source = Path(__file__).parent / "www" / CARD_FILENAME
     if not source.exists():
+        _LOGGER.warning(
+            "Program card source file not found at %s; the installation is "
+            "incomplete. Copy the file manually into config/www/",
+            source,
+        )
         return
     target = Path(hass.config.path("www")) / CARD_FILENAME
     try:
@@ -47,8 +52,18 @@ async def _register_program_card(hass: HomeAssistant) -> None:
     except Exception as ex:
         _LOGGER.warning("Unable to install the program card: %s", ex)
         return
-    frontend.add_extra_js_url(hass, CARD_URL)
-    _LOGGER.info("Program card installed at %s and loaded from %s", target, CARD_URL)
+    _LOGGER.info(
+        "Program card installed at %s (served from %s)", target, CARD_URL
+    )
+    try:
+        frontend.add_extra_js_url(hass, CARD_URL)
+    except (AttributeError, TypeError) as ex:
+        _LOGGER.warning(
+            "Could not auto-load %s with the frontend: %s. Add it manually via "
+            "Settings > Dashboards > Resources as a JavaScript module",
+            CARD_URL,
+            ex,
+        )
 
 
 async def _async_call_or_raise_not_ready[_T](
@@ -115,6 +130,7 @@ async def _async_import_device_state(
 async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:
     """Set up Radio Thermostat from a config entry."""
     host = entry.data[CONF_HOST]
+    _LOGGER.info("Setting up %s for %s", entry.title, host)
     init_coro = async_get_init_data(hass, host)
     init_data = await _async_call_or_raise_not_ready(init_coro, host)
     coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)

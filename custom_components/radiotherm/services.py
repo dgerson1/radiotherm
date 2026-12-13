@@ -147,17 +147,6 @@ def _for_each_entity(
     return coordinators
 
 
-def _build_program(periods: list[dict[str, Any]]) -> dict[str, list[Any]]:
-    """Build a program payload; the device API expects exactly 4 periods."""
-    while len(periods) < MAX_PERIODS:
-        periods.append(periods[-1])
-    return {
-        "hour": [period[ATTR_HOUR] for period in periods],
-        "minutes": [period[ATTR_MINUTE] for period in periods],
-        "temp": [round_temp(period[ATTR_TEMP]) for period in periods],
-    }
-
-
 def _program_tuples(periods: list[dict[str, Any]]) -> list[tuple[int, int, Any]]:
     """Normalize periods to comparable (hour, minute, temp) tuples."""
     return [
@@ -166,52 +155,33 @@ def _program_tuples(periods: list[dict[str, Any]]) -> list[tuple[int, int, Any]]
     ]
 
 
-def _post_flat_program(
-    device: Any, mode: str, day: str, periods: list[dict[str, Any]]
-) -> None:
-    """Write a day program using the flat minutes/temp pair format."""
+def _flat_day_program(periods: list[dict[str, Any]]) -> list[int]:
+    """Build the flat [minutes, temp, ...] payload the API documents.
+
+    Times are minutes from the start of the day; up to 4 periods per day.
+    """
     flat: list[int] = []
     for period in periods[:MAX_PERIODS]:
         flat.append(int(period[ATTR_HOUR]) * 60 + int(period[ATTR_MINUTE]))
         flat.append(int(round_temp(period[ATTR_TEMP])))
     while len(flat) < MAX_PERIODS * 2:
         flat += flat[-2:]
-    device.post(f"tstat/program/{mode}/{day}", json.dumps(flat).encode("utf-8"))
+    return flat
 
 
 def _set_day_program(
     device: Any, mode: str, day: str, periods: list[dict[str, Any]]
 ) -> None:
-    """Write a day program, verifying the device stored it."""
-    program = _build_program(list(periods))
-    wanted = _program_tuples(
-        [
-            {ATTR_HOUR: h, ATTR_MINUTE: m, ATTR_TEMP: t}
-            for h, m, t in zip(program["hour"], program["minutes"], program["temp"])
-        ]
-    )
+    """Write a day program, verifying the device stored it.
+
+    Per the API docs the payload is {"<day-number>": [flat pairs]} posted
+    to tstat/program/<mode>/<day>, and the day number must match the day
+    in the URL.
+    """
+    wanted = _program_tuples(list(periods))
+    payload = {str(DAYS.index(day)): _flat_day_program(list(periods))}
     try:
-        device.set_day_program(mode, day, program)
-    except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
-        raise RadiothermServiceError(
-            f"{mode}/{day} program write failed: {ex}"
-        ) from ex
-    try:
-        readback = _periods_from_day(
-            _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
-        )
-    except (AttributeError, ValueError, URLError, TimeoutError, OSError):
-        return
-    if _program_tuples(readback)[: len(wanted)] == wanted:
-        return
-    _LOGGER.info(
-        "%s/%s did not store the standard program format; retrying with "
-        "the flat minutes/temp format",
-        mode,
-        day,
-    )
-    try:
-        _post_flat_program(device, mode, day, list(periods))
+        device.set_day_program(mode, day, payload)
     except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
         raise RadiothermServiceError(
             f"{mode}/{day} program write failed: {ex}"

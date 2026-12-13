@@ -158,6 +158,79 @@ def _build_program(periods: list[dict[str, Any]]) -> dict[str, list[Any]]:
     }
 
 
+def _program_tuples(periods: list[dict[str, Any]]) -> list[tuple[int, int, Any]]:
+    """Normalize periods to comparable (hour, minute, temp) tuples."""
+    return [
+        (int(p[ATTR_HOUR]), int(p[ATTR_MINUTE]), round_temp(p[ATTR_TEMP]))
+        for p in periods
+    ]
+
+
+def _post_flat_program(
+    device: Any, mode: str, day: str, periods: list[dict[str, Any]]
+) -> None:
+    """Write a day program using the flat minutes/temp pair format."""
+    flat: list[int] = []
+    for period in periods[:MAX_PERIODS]:
+        flat.append(int(period[ATTR_HOUR]) * 60 + int(period[ATTR_MINUTE]))
+        flat.append(int(round_temp(period[ATTR_TEMP])))
+    while len(flat) < MAX_PERIODS * 2:
+        flat += flat[-2:]
+    device.post(f"tstat/program/{mode}/{day}", json.dumps(flat).encode("utf-8"))
+
+
+def _set_day_program(
+    device: Any, mode: str, day: str, periods: list[dict[str, Any]]
+) -> None:
+    """Write a day program, verifying the device stored it."""
+    program = _build_program(list(periods))
+    wanted = _program_tuples(
+        [
+            {ATTR_HOUR: h, ATTR_MINUTE: m, ATTR_TEMP: t}
+            for h, m, t in zip(program["hour"], program["minutes"], program["temp"])
+        ]
+    )
+    try:
+        device.set_day_program(mode, day, program)
+    except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+        raise RadiothermServiceError(
+            f"{mode}/{day} program write failed: {ex}"
+        ) from ex
+    try:
+        readback = _periods_from_day(
+            _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
+        )
+    except (AttributeError, ValueError, URLError, TimeoutError, OSError):
+        return
+    if _program_tuples(readback)[: len(wanted)] == wanted:
+        return
+    _LOGGER.info(
+        "%s/%s did not store the standard program format; retrying with "
+        "the flat minutes/temp format",
+        mode,
+        day,
+    )
+    try:
+        _post_flat_program(device, mode, day, list(periods))
+    except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+        raise RadiothermServiceError(
+            f"{mode}/{day} program write failed: {ex}"
+        ) from ex
+    try:
+        readback = _periods_from_day(
+            _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
+        )
+    except (AttributeError, ValueError, URLError, TimeoutError, OSError):
+        return
+    if _program_tuples(readback)[: len(wanted)] != wanted:
+        _LOGGER.warning(
+            "%s/%s program readback does not match after write: %s",
+            mode,
+            day,
+            _preview(readback),
+        )
+
+
 def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -> Any:
     """Perform a raw request against the thermostat REST API."""
     relative_url = path.strip("/")
@@ -222,8 +295,22 @@ def _periods_from_day(day_data: Any) -> list[dict[str, Any]]:
             }
             for index in range(min(len(hours), len(minutes), len(temps)))
         ]
-    if isinstance(day_data, list):
+    if isinstance(day_data, list) and day_data and all(
+        isinstance(entry, (int, float)) for entry in day_data
+    ):
         periods: list[dict[str, Any]] = []
+        for index in range(0, len(day_data) - 1, 2):
+            minutes = int(day_data[index])
+            periods.append(
+                {
+                    ATTR_HOUR: minutes // 60,
+                    ATTR_MINUTE: minutes % 60,
+                    ATTR_TEMP: day_data[index + 1],
+                }
+            )
+        return periods
+    if isinstance(day_data, list):
+        periods = []
         for entry in day_data:
             if isinstance(entry, dict):
                 hour = entry.get("hour")
@@ -276,10 +363,10 @@ def _fetch_program(
         _LOGGER.debug("%s week program read failed, using per-day reads: %s", mode, ex)
         week = None
     if isinstance(week, dict):
-        result = {
-            entry_day: _periods_from_day(week.get(entry_day) or {})
-            for entry_day in DAYS
-        }
+        result = {}
+        for index, entry_day in enumerate(DAYS):
+            day_data = week.get(str(index)) or week.get(entry_day) or {}
+            result[entry_day] = _periods_from_day(day_data)
         if week and not any(result.values()):
             _LOGGER.warning(
                 "Program %s week read returned data but no usable periods: %s",
@@ -358,10 +445,12 @@ async def async_handle_set_program(hass: HomeAssistant, call: ServiceCall) -> No
     """Set the program for a day on the thermostat."""
     mode = call.data[ATTR_MODE]
     day = call.data[ATTR_DAY]
-    program = _build_program(call.data[ATTR_PERIODS])
+    periods = call.data[ATTR_PERIODS]
     for coordinator in _for_each_entity(hass, call):
         device = coordinator.init_data.tstat
-        await hass.async_add_executor_job(device.set_day_program, mode, day, program)
+        await hass.async_add_executor_job(
+            _set_day_program, device, mode, day, periods
+        )
         await coordinator.async_request_refresh()
 
 

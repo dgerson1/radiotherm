@@ -13,8 +13,9 @@ from radiotherm.validate import RadiothermTstatError
 
 from homeassistant.components import frontend
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import start as ha_start
 from homeassistant.loader import async_get_integration
 
 from . import services
@@ -221,11 +222,11 @@ async def _async_import_device_state(
 
 async def _async_wait_started(hass: HomeAssistant) -> None:
     """Wait until Home Assistant has finished starting up."""
-    if getattr(hass, "is_started", True):
+    if hass.state is CoreState.running:
         return
     started = asyncio.Event()
     try:
-        hass.async_at_started(lambda _hass: started.set())
+        ha_start.async_at_started(hass, lambda _hass: started.set())
     except (AttributeError, TypeError) as ex:
         _LOGGER.debug("async_at_started unavailable: %s", ex)
         return
@@ -245,18 +246,9 @@ async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry)
                 coordinator = RadioThermUpdateCoordinator(hass, entry, init_data)
                 hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
                 entry.runtime_data = coordinator
-                await coordinator.async_config_entry_first_refresh()
-            await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-            entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-            _setup_tasks.pop(entry.entry_id, None)
-            entry.async_create_task(
-                hass,
-                _async_import_device_state(hass, coordinator, host),
-                name="radiotherm_initial_import",
-            )
-            _LOGGER.info("%s is ready; radiotherm entities are now available", host)
-            return
-        except (ConfigEntryNotReady, TimeoutError) as ex:
+                await coordinator.async_refresh()
+            break
+        except Exception as ex:
             hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
             entry.runtime_data = None
             delay = min(SETUP_RETRY_MIN * 2**attempt, SETUP_RETRY_MAX)
@@ -265,6 +257,20 @@ async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry)
                 "%s is not ready (%s); retrying in %d seconds", host, ex, delay
             )
             await asyncio.sleep(delay)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+        _setup_tasks.pop(entry.entry_id, None)
+        entry.async_create_task(
+            hass,
+            _async_import_device_state(hass, coordinator, host),
+            name="radiotherm_initial_import",
+        )
+        _LOGGER.info("%s is ready; radiotherm entities are now available", host)
+    except Exception as ex:
+        _LOGGER.error(
+            "Unable to set up the radiotherm platforms for %s: %s", host, ex
+        )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:

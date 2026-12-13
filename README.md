@@ -172,6 +172,34 @@ automation:
 | Heat program / Cool program | sensor | all | schedule last read via `get_program`, full week in attributes |
 | Settings | sensor | all | snapshot of all configuration endpoints, read at setup |
 
+## Schedule card (GUI)
+
+`www/radiotherm-program-card.js` is a Lovelace card to view and edit the weekly schedule:
+
+- Heat/Cool tabs, one collapsible row per day showing its 4 periods
+- Edit periods with time and temperature inputs, add/remove periods, save per day (calls `set_program` and auto-refreshes with `get_program`)
+- Refresh button re-reads the schedule from the thermostat
+
+### Install
+
+1. Copy `www/radiotherm-program-card.js` to `<config>/www/radiotherm-program-card.js`
+2. Settings → Dashboards → ⋮ → Resources → **Add resource**: URL `/local/radiotherm-program-card.js`, type **JavaScript module**, then reload the browser
+
+### Use
+
+```yaml
+type: custom:radiotherm-program-card
+entity: climate.homestat
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `entity` | required | climate entity of the thermostat |
+| `title` | `Thermostat schedule` | card title |
+| `heat_entity` / `cool_entity` | auto-detected | override for the `*_program_heat` / `*_program_cool` sensor entity ids |
+
+The card auto-detects the program sensors via the thermostat's device; overrides are only needed if you renamed them.
+
 ## Credits
 
 Based on the Home Assistant core `radiotherm` integration and the [`radiotherm`](https://github.com/mhrivnak/radiotherm) Python library. Device API reference: *RadioThermostat CT50/Honeywell WiFi API V1.3*.

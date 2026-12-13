@@ -6,6 +6,12 @@
       },
       "humidity": {
         "default": "mdi:water-percent"
+      },
+      "program_heat": {
+        "default": "mdi:calendar-clock"
+      },
+      "program_cool": {
+        "default": "mdi:calendar-clock"
       }
     },
     "switch": {

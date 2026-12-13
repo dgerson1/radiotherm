@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .climate import round_temp
 from .const import (
@@ -26,10 +27,12 @@ from .const import (
     COOL,
     DAYS,
     DOMAIN,
+    EVENT_PROGRAM,
     EVENT_RAW_RESPONSE,
     HEAT,
     MAX_PERIODS,
     SERVICE_CLEAR_REMOTE_TEMP,
+    SERVICE_GET_PROGRAM,
     SERVICE_RAW_REQUEST,
     SERVICE_SET_PROGRAM,
     SERVICE_SET_REMOTE_TEMP,
@@ -83,6 +86,13 @@ RAW_REQUEST_SCHEMA = ENTITY_SCHEMA.extend(
         vol.Required(ATTR_PATH): vol.All(str, vol.Length(min=1, max=128)),
         vol.Required(ATTR_METHOD, default="get"): vol.In(["get", "post"]),
         vol.Optional(ATTR_PAYLOAD, default={}): dict,
+    }
+)
+
+GET_PROGRAM_SCHEMA = ENTITY_SCHEMA.extend(
+    {
+        vol.Required(ATTR_MODE): vol.In([HEAT, COOL]),
+        vol.Optional(ATTR_DAY): vol.In(DAYS),
     }
 )
 
@@ -152,6 +162,32 @@ def _set_temporary_auto(device: Any, temperature: float) -> None:
     """Set temporary temperatures for both heat and cool in auto mode."""
     device.it_heat = temperature
     device.it_cool = temperature
+
+
+def _periods_from_day(day_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert a raw device program day into a list of periods."""
+    hours = day_data.get("hour") or []
+    minutes = day_data.get("minutes") or []
+    temps = day_data.get("temp") or []
+    return [
+        {
+            ATTR_HOUR: hours[index],
+            ATTR_MINUTE: minutes[index],
+            ATTR_TEMP: temps[index],
+        }
+        for index in range(min(len(hours), len(minutes), len(temps)))
+    ]
+
+
+def _fetch_program(
+    device: Any, mode: str, day: str | None
+) -> dict[str, list[dict[str, Any]]]:
+    """Read the stored program from the thermostat."""
+    if day is not None:
+        raw = _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
+        return {day: _periods_from_day(raw)}
+    week = getattr(device, f"program_{mode}")["raw"] or {}
+    return {entry_day: _periods_from_day(week.get(entry_day) or {}) for entry_day in DAYS}
 
 
 async def async_handle_sync_time(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -224,6 +260,29 @@ async def async_handle_set_program(hass: HomeAssistant, call: ServiceCall) -> No
         await coordinator.async_request_refresh()
 
 
+async def async_handle_get_program(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Read the stored program from the thermostat."""
+    mode = call.data[ATTR_MODE]
+    day = call.data.get(ATTR_DAY)
+    for coordinator in _for_each_entity(hass, call):
+        device = coordinator.init_data.tstat
+        program = await hass.async_add_executor_job(_fetch_program, device, mode, day)
+        coordinator.program[mode] = {
+            "week": program,
+            "fetched_at": dt_util.now().isoformat(timespec="seconds"),
+        }
+        hass.bus.async_fire(
+            EVENT_PROGRAM,
+            {
+                ATTR_ENTITY_ID: call.data[ATTR_ENTITY_ID],
+                ATTR_MODE: mode,
+                ATTR_DAY: day,
+                "program": program,
+            },
+        )
+        coordinator.async_set_updated_data(coordinator.data)
+
+
 async def async_handle_raw_request(hass: HomeAssistant, call: ServiceCall) -> None:
     """Perform a raw request against the thermostat REST API."""
     method = call.data[ATTR_METHOD]
@@ -276,6 +335,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_SET_PROGRAM,
         async_handle_set_program,
         schema=SET_PROGRAM_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_PROGRAM,
+        async_handle_get_program,
+        schema=GET_PROGRAM_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,

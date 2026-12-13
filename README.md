@@ -12,6 +12,7 @@ An extended version of the built-in Home Assistant [`radiotherm`](https://www.ho
 | Sensors | humidity inside climate entity (CT80) | separate **humidity** sensor (CT80) and **remote temperature** sensor |
 | Remote sensor support | no | `set_remote_temp` / `clear_remote_temp` services |
 | Schedule editing | no | `set_program` service (per-day heat/cool program) |
+| Schedule reading | no | `get_program` service + Heat/Cool program diagnostic sensors |
 | Time sync | automatic only | `sync_time` service |
 | Raw API access | no | `raw_request` service against any local REST endpoint |
 
@@ -92,6 +93,32 @@ data:
     - {hour: 22, minute: 0,  temp: 62}
 ```
 
+### `radiotherm.get_program`
+
+Read the schedule currently stored on the thermostat. Omit `day` to read the whole week; with `day` only that day is fetched (`/tstat/program/{mode}/{day}`).
+
+Each call fires a `radiotherm_program` event and updates the **Heat program** / **Cool program** diagnostic sensors (full week in the `program` attribute, state = time of last read).
+
+```yaml
+service: radiotherm.get_program
+data:
+  entity_id: climate.thermostat
+  mode: heat          # heat | cool
+  day: mon            # optional; omit for the whole week
+```
+
+```yaml
+automation:
+  triggers:
+    - trigger: event
+      event_type: radiotherm_program
+  actions:
+    - action: system_log.write
+      data:
+        message: "{{ trigger.event.data.program }}"
+        level: info
+```
+
 ### `radiotherm.raw_request`
 
 Call any endpoint of the thermostat's local REST API (`/tstat`, `/sys`, `/cloud`, `/tstat/program/heat/mon`, ...). The decoded JSON response is fired as the `radiotherm_raw_response` event on the event bus.
@@ -125,6 +152,7 @@ automation:
 | Hold | switch | all | permanent hold |
 | Humidity | sensor | CT80 | relative humidity |
 | Remote temperature | sensor | all | last value set via `set_remote_temp` |
+| Heat program / Cool program | sensor | all | schedule last read via `get_program`, full week in attributes |
 
 ## Credits
 

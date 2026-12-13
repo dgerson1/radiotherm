@@ -29,6 +29,12 @@
       },
       "remote_temp": {
         "name": "Remote temperature"
+      },
+      "program_heat": {
+        "name": "Heat program"
+      },
+      "program_cool": {
+        "name": "Cool program"
       }
     },
     "switch": {

@@ -12,7 +12,9 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity import EntityCategory
 
+from .const import COOL, HEAT
 from .coordinator import RadioThermConfigEntry, RadioThermUpdateCoordinator
 from .entity import RadioThermostatEntity
 
@@ -26,7 +28,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up sensors for a radiotherm device."""
     coordinator = entry.runtime_data
-    entities: list[SensorEntity] = [RadioThermRemoteTempSensor(coordinator)]
+    entities: list[SensorEntity] = [
+        RadioThermRemoteTempSensor(coordinator),
+        RadioThermProgramSensor(coordinator, HEAT),
+        RadioThermProgramSensor(coordinator, COOL),
+    ]
     if isinstance(coordinator.init_data.tstat, radiotherm.thermostat.CT80):
         entities.append(RadioThermHumiditySensor(coordinator))
     async_add_entities(entities)
@@ -70,3 +76,28 @@ class RadioThermHumiditySensor(RadioThermostatEntity, SensorEntity):
     def _process_data(self) -> None:
         """Update and validate the data from the thermostat."""
         self._attr_native_value = self.data.humidity
+
+
+class RadioThermProgramSensor(RadioThermostatEntity, SensorEntity):
+    """Sensor showing the stored program last read from the thermostat."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: RadioThermUpdateCoordinator, mode: str) -> None:
+        """Initialize the program sensor."""
+        super().__init__(coordinator)
+        self._mode = mode
+        self._attr_unique_id = f"{coordinator.init_data.mac}_program_{mode}"
+        self._attr_translation_key = f"program_{mode}"
+
+    @callback
+    @override
+    def _process_data(self) -> None:
+        """Update and validate the data from the thermostat."""
+        program = self.coordinator.program.get(self._mode)
+        if program is None:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {}
+            return
+        self._attr_native_value = program["fetched_at"]
+        self._attr_extra_state_attributes = {"program": program["week"]}

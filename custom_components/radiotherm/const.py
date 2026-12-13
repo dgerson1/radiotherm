@@ -13,6 +13,7 @@ SERVICE_SET_REMOTE_TEMP = "set_remote_temp"
 SERVICE_CLEAR_REMOTE_TEMP = "clear_remote_temp"
 SERVICE_SET_TEMPORARY_TEMPERATURE = "set_temporary_temperature"
 SERVICE_SET_PROGRAM = "set_program"
+SERVICE_GET_PROGRAM = "get_program"
 SERVICE_RAW_REQUEST = "raw_request"
 
 ATTR_FAN_ACTION = "fan_action"
@@ -31,6 +32,7 @@ ATTR_PATH = "path"
 ATTR_PAYLOAD = "payload"
 
 EVENT_RAW_RESPONSE = "radiotherm_raw_response"
+EVENT_PROGRAM = "radiotherm_program"
 
 HEAT = "heat"
 COOL = "cool"

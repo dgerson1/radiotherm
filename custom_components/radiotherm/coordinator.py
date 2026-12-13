@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 import logging
-from typing import override
+from typing import Any, override
 from urllib.error import URLError
 
 from radiotherm.validate import RadiothermTstatError
@@ -35,6 +35,7 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
         self.init_data = init_data
         self._description = f"{init_data.name} ({init_data.host})"
         self.remote_temp: float | None = None
+        self.program: dict[str, dict[str, Any]] = {}
         super().__init__(
             hass,
             _LOGGER,

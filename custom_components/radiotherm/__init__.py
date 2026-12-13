@@ -52,10 +52,20 @@ async def _async_register_lovelace_resource(
     if resources is None:
         return False
     try:
-        if any(
-            isinstance(item, dict) and item.get("url") == url
+        load = getattr(resources, "async_load", None)
+        if load is not None:
+            await load()
+        matching = [
+            item
             for item in resources.async_items()
-        ):
+            if isinstance(item, dict) and item.get("url") == url
+        ]
+        for extra in matching[1:]:
+            item_id = extra.get("id")
+            if item_id is not None:
+                await resources.async_delete_item(item_id)
+                _LOGGER.info("Removed duplicate Lovelace resource for %s", url)
+        if matching:
             return True
         await resources.async_create_item({"res_type": "module", "url": url})
     except Exception as ex:

@@ -19,7 +19,7 @@ from homeassistant.helpers import start as ha_start
 from homeassistant.loader import async_get_integration
 
 from . import services
-from .const import COOL, DOMAIN, HEAT, IMPORT_DELAY, REQUEST_PACE
+from .const import COOL, DOMAIN, HEAT, IMPORT_DELAY, REQUEST_PACE, STARTED_WAIT_TIMEOUT
 from .coordinator import RadioThermConfigEntry, RadioThermUpdateCoordinator
 from .data import async_get_init_data
 from .util import async_set_time
@@ -230,7 +230,14 @@ async def _async_wait_started(hass: HomeAssistant) -> None:
     except (AttributeError, TypeError) as ex:
         _LOGGER.debug("async_at_started unavailable: %s", ex)
         return
-    await started.wait()
+    try:
+        await asyncio.wait_for(started.wait(), timeout=STARTED_WAIT_TIMEOUT)
+    except TimeoutError:
+        _LOGGER.warning(
+            "Home Assistant did not report startup completion within %ds; "
+            "reading the thermostat anyway",
+            STARTED_WAIT_TIMEOUT,
+        )
 
 
 async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry) -> None:

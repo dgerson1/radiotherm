@@ -130,9 +130,9 @@ def _get_coordinator(
         if config_entry is not None:
             entry_state = str(config_entry.state)
         raise RadiothermServiceError(
-            f"{entity_id} belongs to a {DOMAIN} config entry that is not "
-            f"loaded yet (state: {entry_state}); the thermostat may still be "
-            "starting up, try again in a moment"
+            f"{entity_id} belongs to a {DOMAIN} config entry whose device "
+            f"setup has not completed yet (entry state: {entry_state}); the "
+            "thermostat may be unreachable, try again in a moment"
         )
     return coordinator
 

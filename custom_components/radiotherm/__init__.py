@@ -26,16 +26,32 @@ PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
 CARD_FILENAME = "radiotherm-program-card.js"
 CARD_URL = "/radiotherm-program-card.js"
 
+try:
+    from homeassistant.components.http import StaticPathConfig
+except ImportError:
+    StaticPathConfig = None
 
-def _register_program_card(hass: HomeAssistant) -> None:
+
+def _register_card_url(hass: HomeAssistant, path: str) -> None:
+    """Register the static path for the card file."""
+    if StaticPathConfig is not None:
+        hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, path, cache_headers=False)]
+        )
+    else:
+        hass.http.register_static_path(CARD_URL, path, cache_headers=False)
+
+
+async def _register_program_card(hass: HomeAssistant) -> None:
     """Serve the program card and register it with the frontend."""
     path = Path(__file__).parent / "www" / CARD_FILENAME
     if not path.exists():
         return
     try:
-        hass.http.register_static_path(CARD_URL, str(path), cache_headers=False)
-    except Exception:
-        _LOGGER.debug("Program card static path already registered")
+        _register_card_url(hass, str(path))
+    except Exception as ex:
+        _LOGGER.warning("Unable to serve the program card: %s", ex)
+        return
     frontend.add_extra_js_url(hass, CARD_URL)
 
 
@@ -117,5 +133,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Radio Thermostat integration."""
     services.async_setup_services(hass)
-    _register_program_card(hass)
+    await _register_program_card(hass)
     return True

@@ -104,14 +104,15 @@ async def _async_register_lovelace_resource(
 async def _register_program_card(hass: HomeAssistant) -> None:
     """Serve the program card from the integration and register it."""
     source = Path(__file__).parent / "www" / CARD_FILENAME
-    if not source.exists():
+    if not await hass.async_add_executor_job(source.exists):
         _LOGGER.warning(
             "Program card source file not found at %s; the installation is "
             "incomplete",
             source,
         )
         return
-    url = f"{CARD_URL}?v={_card_version()}"
+    version = await hass.async_add_executor_job(_card_version)
+    url = f"{CARD_URL}?v={version}"
     try:
         if StaticPathConfig is None:
             raise ImportError("StaticPathConfig is unavailable")
@@ -132,11 +133,11 @@ async def _register_program_card(hass: HomeAssistant) -> None:
         except Exception as copy_ex:
             _LOGGER.warning("Unable to install the program card: %s", copy_ex)
             return
-        url = f"{LOCAL_CARD_URL}?v={_card_version()}"
+        url = f"{LOCAL_CARD_URL}?v={version}"
         _LOGGER.info("Program card installed at %s (served from %s)", target, url)
     try:
         frontend.add_extra_js_url(hass, url)
-    except (AttributeError, TypeError) as ex:
+    except (AttributeError, TypeError, KeyError) as ex:
         _LOGGER.warning(
             "Could not auto-load %s with the frontend: %s. Add it manually via "
             "Settings > Dashboards > Resources as a JavaScript module",

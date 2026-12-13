@@ -2,11 +2,13 @@
 
 import logging
 from collections.abc import Coroutine
+from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 
 from radiotherm.validate import RadiothermTstatError
 
+from homeassistant.components import frontend
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -20,6 +22,21 @@ from .util import async_set_time
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.SWITCH]
+
+CARD_FILENAME = "radiotherm-program-card.js"
+CARD_URL = "/radiotherm-program-card.js"
+
+
+def _register_program_card(hass: HomeAssistant) -> None:
+    """Serve the program card and register it with the frontend."""
+    path = Path(__file__).parent / "www" / CARD_FILENAME
+    if not path.exists():
+        return
+    try:
+        hass.http.register_static_path(CARD_URL, str(path), cache_headers=False)
+    except Exception:
+        _LOGGER.debug("Program card static path already registered")
+    frontend.add_extra_js_url(hass, CARD_URL)
 
 
 async def _async_call_or_raise_not_ready[_T](
@@ -100,4 +117,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Set up the Radio Thermostat integration."""
     services.async_setup_services(hass)
+    _register_program_card(hass)
     return True

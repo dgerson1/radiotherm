@@ -182,8 +182,7 @@ automation:
 
 ### Install
 
-1. Copy `www/radiotherm-program-card.js` to `<config>/www/radiotherm-program-card.js`
-2. Settings → Dashboards → ⋮ → Resources → **Add resource**: URL `/local/radiotherm-program-card.js`, type **JavaScript module**, then reload the browser
+Nothing to do — the card is bundled with the integration and registered automatically: after (re)starting Home Assistant with the integration loaded, the card is available in every dashboard. Hard-refresh the browser once (Ctrl+Shift+R) after upgrading.
 
 ### Use
 
@@ -198,7 +197,7 @@ entity: climate.homestat
 | `title` | `Thermostat schedule` | card title |
 | `heat_entity` / `cool_entity` | auto-detected | override for the `*_program_heat` / `*_program_cool` sensor entity ids |
 
-The card auto-detects the program sensors via the thermostat's device; overrides are only needed if you renamed them.
+The card auto-detects the program sensors via the thermostat's device; overrides are only needed if you renamed them. The card file is served by Home Assistant at `/radiotherm-program-card.js`.
 
 ## Credits
 

@@ -32,23 +32,18 @@ except ImportError:
     StaticPathConfig = None
 
 
-def _register_card_url(hass: HomeAssistant, path: str) -> None:
-    """Register the static path for the card file."""
-    if StaticPathConfig is not None:
-        hass.http.async_register_static_paths(
-            [StaticPathConfig(CARD_URL, path, cache_headers=False)]
-        )
-    else:
-        hass.http.register_static_path(CARD_URL, path, cache_headers=False)
-
-
 async def _register_program_card(hass: HomeAssistant) -> None:
     """Serve the program card and register it with the frontend."""
     path = Path(__file__).parent / "www" / CARD_FILENAME
     if not path.exists():
         return
     try:
-        _register_card_url(hass, str(path))
+        if StaticPathConfig is not None:
+            await hass.http.async_register_static_paths(
+                [StaticPathConfig(CARD_URL, str(path), cache_headers=False)]
+            )
+        else:
+            hass.http.register_static_path(CARD_URL, str(path), cache_headers=False)
     except Exception as ex:
         _LOGGER.warning("Unable to serve the program card: %s", ex)
         return

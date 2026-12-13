@@ -32,6 +32,7 @@ async def async_setup_entry(
         RadioThermRemoteTempSensor(coordinator),
         RadioThermProgramSensor(coordinator, HEAT),
         RadioThermProgramSensor(coordinator, COOL),
+        RadioThermSettingsSensor(coordinator),
     ]
     if isinstance(coordinator.init_data.tstat, radiotherm.thermostat.CT80):
         entities.append(RadioThermHumiditySensor(coordinator))
@@ -101,3 +102,28 @@ class RadioThermProgramSensor(RadioThermostatEntity, SensorEntity):
             return
         self._attr_native_value = program["fetched_at"]
         self._attr_extra_state_attributes = {"program": program["week"]}
+
+
+class RadioThermSettingsSensor(RadioThermostatEntity, SensorEntity):
+    """Sensor showing the settings last read from the thermostat."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "settings"
+    _attr_icon = "mdi:cog"
+
+    def __init__(self, coordinator: RadioThermUpdateCoordinator) -> None:
+        """Initialize the settings sensor."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.init_data.mac}_settings"
+
+    @callback
+    @override
+    def _process_data(self) -> None:
+        """Update and validate the data from the thermostat."""
+        settings = self.coordinator.settings
+        if not settings:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {}
+            return
+        self._attr_native_value = settings["fetched_at"]
+        self._attr_extra_state_attributes = {"settings": settings["settings"]}

@@ -159,6 +159,18 @@ get_program:
             - label: Sunday
               value: sun
 
+get_settings:
+  fields:
+    entity_id:
+      required: true
+      example: climate.thermostat
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: radiotherm
+              domain: climate
+
 raw_request:
   fields:
     entity_id:

@@ -36,6 +36,7 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
         self._description = f"{init_data.name} ({init_data.host})"
         self.remote_temp: float | None = None
         self.program: dict[str, dict[str, Any]] = {}
+        self.settings: dict[str, Any] = {}
         super().__init__(
             hass,
             _LOGGER,

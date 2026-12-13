@@ -61,6 +61,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
         except (RadiothermTstatError, TimeoutError, URLError, OSError) as ex:
             _LOGGER.warning("Unable to read %s program from %s: %s", mode, host, ex)
 
+    try:
+        await services.async_fetch_settings(hass, coordinator)
+    except (RadiothermTstatError, TimeoutError, URLError, OSError) as ex:
+        _LOGGER.warning("Unable to read settings from %s: %s", host, ex)
+
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

@@ -13,6 +13,7 @@ An extended version of the built-in Home Assistant [`radiotherm`](https://www.ho
 | Remote sensor support | no | `set_remote_temp` / `clear_remote_temp` services |
 | Schedule editing | no | `set_program` service (per-day heat/cool program) |
 | Schedule reading | no | `get_program` service + Heat/Cool program diagnostic sensors |
+| Settings snapshot | no | all configuration endpoints imported at setup; Settings diagnostic sensor + `get_settings` service |
 | Time sync | automatic only | `sync_time` service |
 | Raw API access | no | `raw_request` service against any local REST endpoint |
 
@@ -121,6 +122,20 @@ automation:
         level: info
 ```
 
+### `radiotherm.get_settings`
+
+Read all configuration endpoints of the thermostat (`/tstat/hvac_settings`, `/sys`, `/sys/network`, `/sys/mode`, `/tstat/led`, `/tstat/power`, `/cloud`). Endpoints that fail on a given model are skipped.
+
+This import also runs automatically during the initial setup of the integration, populating the **Settings** diagnostic sensor (state = time of last read, `settings` attribute = the snapshot).
+
+```yaml
+service: radiotherm.get_settings
+data:
+  entity_id: climate.thermostat
+```
+
+The decoded snapshot is also fired as the `radiotherm_settings` event.
+
 ### `radiotherm.raw_request`
 
 Call any endpoint of the thermostat's local REST API (`/tstat`, `/sys`, `/cloud`, `/tstat/program/heat/mon`, ...). The decoded JSON response is fired as the `radiotherm_raw_response` event on the event bus.
@@ -155,6 +170,7 @@ automation:
 | Humidity | sensor | CT80 | relative humidity |
 | Remote temperature | sensor | all | last value set via `set_remote_temp` |
 | Heat program / Cool program | sensor | all | schedule last read via `get_program`, full week in attributes |
+| Settings | sensor | all | snapshot of all configuration endpoints, read at setup |
 
 ## Credits
 

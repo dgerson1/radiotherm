@@ -35,6 +35,9 @@
       },
       "program_cool": {
         "name": "Cool program"
+      },
+      "settings": {
+        "name": "Settings"
       }
     },
     "switch": {

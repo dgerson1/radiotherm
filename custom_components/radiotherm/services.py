@@ -5,6 +5,8 @@ import logging
 from typing import Any
 
 import voluptuous as vol
+from radiotherm.validate import RadiothermTstatError
+from urllib.error import URLError
 
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -29,15 +31,18 @@ from .const import (
     DOMAIN,
     EVENT_PROGRAM,
     EVENT_RAW_RESPONSE,
+    EVENT_SETTINGS,
     HEAT,
     MAX_PERIODS,
     SERVICE_CLEAR_REMOTE_TEMP,
     SERVICE_GET_PROGRAM,
+    SERVICE_GET_SETTINGS,
     SERVICE_RAW_REQUEST,
     SERVICE_SET_PROGRAM,
     SERVICE_SET_REMOTE_TEMP,
     SERVICE_SET_TEMPORARY_TEMPERATURE,
     SERVICE_SYNC_TIME,
+    SETTINGS_ENDPOINTS,
 )
 from .coordinator import RadioThermUpdateCoordinator
 from .util import async_set_time
@@ -156,6 +161,17 @@ def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -
         return json.loads(body)
     except ValueError:
         return body
+
+
+def _fetch_settings(device: Any) -> dict[str, Any]:
+    """Read the configuration endpoints from the thermostat."""
+    settings: dict[str, Any] = {}
+    for key, path in SETTINGS_ENDPOINTS.items():
+        try:
+            settings[key] = _raw_request(device, "get", path, {})
+        except (RadiothermTstatError, TimeoutError, URLError, OSError):
+            continue
+    return settings
 
 
 def _set_temporary_auto(device: Any, temperature: float) -> None:
@@ -301,6 +317,35 @@ async def async_handle_get_program(hass: HomeAssistant, call: ServiceCall) -> No
         coordinator.async_set_updated_data(coordinator.data)
 
 
+async def async_fetch_settings(
+    hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator
+) -> dict[str, Any]:
+    """Read all configuration endpoints from the thermostat."""
+    device = coordinator.init_data.tstat
+    settings = await hass.async_add_executor_job(_fetch_settings, device)
+    coordinator.settings = {
+        "settings": settings,
+        "fetched_at": dt_util.now().isoformat(timespec="seconds"),
+    }
+    return settings
+
+
+async def async_handle_get_settings(
+    hass: HomeAssistant, call: ServiceCall
+) -> None:
+    """Read all configuration endpoints from the thermostat."""
+    for coordinator in _for_each_entity(hass, call):
+        settings = await async_fetch_settings(hass, coordinator)
+        hass.bus.async_fire(
+            EVENT_SETTINGS,
+            {
+                ATTR_ENTITY_ID: call.data[ATTR_ENTITY_ID],
+                "settings": settings,
+            },
+        )
+        coordinator.async_set_updated_data(coordinator.data)
+
+
 async def async_handle_raw_request(hass: HomeAssistant, call: ServiceCall) -> None:
     """Perform a raw request against the thermostat REST API."""
     method = call.data[ATTR_METHOD]
@@ -359,6 +404,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_GET_PROGRAM,
         async_handle_get_program,
         schema=GET_PROGRAM_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_SETTINGS,
+        async_handle_get_settings,
+        schema=ENTITY_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,

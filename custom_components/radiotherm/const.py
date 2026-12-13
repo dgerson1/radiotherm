@@ -14,6 +14,7 @@ SERVICE_CLEAR_REMOTE_TEMP = "clear_remote_temp"
 SERVICE_SET_TEMPORARY_TEMPERATURE = "set_temporary_temperature"
 SERVICE_SET_PROGRAM = "set_program"
 SERVICE_GET_PROGRAM = "get_program"
+SERVICE_GET_SETTINGS = "get_settings"
 SERVICE_RAW_REQUEST = "raw_request"
 
 ATTR_FAN_ACTION = "fan_action"
@@ -33,6 +34,17 @@ ATTR_PAYLOAD = "payload"
 
 EVENT_RAW_RESPONSE = "radiotherm_raw_response"
 EVENT_PROGRAM = "radiotherm_program"
+EVENT_SETTINGS = "radiotherm_settings"
+
+SETTINGS_ENDPOINTS = {
+    "hvac_settings": "tstat/hvac_settings",
+    "sys": "sys",
+    "network": "sys/network",
+    "mode": "sys/mode",
+    "led": "tstat/led",
+    "power": "tstat/power",
+    "cloud": "cloud",
+}
 
 HEAT = "heat"
 COOL = "cool"

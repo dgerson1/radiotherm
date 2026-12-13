@@ -42,7 +42,13 @@ async def _async_register_lovelace_resource(
     hass: HomeAssistant, url: str
 ) -> bool:
     """Register the card as a Lovelace resource (storage-mode dashboards)."""
-    resources = hass.data.get("lovelace", {}).get("resources")
+    lovelace = hass.data.get("lovelace")
+    if lovelace is None:
+        return False
+    if isinstance(lovelace, dict):
+        resources = lovelace.get("resources")
+    else:
+        resources = getattr(lovelace, "resources", None)
     if resources is None:
         return False
     try:

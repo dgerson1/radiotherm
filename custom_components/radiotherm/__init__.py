@@ -283,7 +283,7 @@ async def _async_setup_device(hass: HomeAssistant, entry: RadioThermConfigEntry)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
         _setup_tasks.pop(entry.entry_id, None)
-        entry.async_create_task(
+        entry.async_create_background_task(
             hass,
             _async_import_device_state(hass, coordinator, host),
             name="radiotherm_initial_import",
@@ -305,7 +305,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RadioThermConfigEntry) -
     services.async_setup_services(hass)
     host = entry.data[CONF_HOST]
     _LOGGER.info("Setting up %s for %s", entry.title, host)
-    task = entry.async_create_task(
+    task = entry.async_create_background_task(
         hass,
         _async_setup_device(hass, entry),
         name="radiotherm_device_setup",

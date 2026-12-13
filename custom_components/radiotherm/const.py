@@ -56,7 +56,7 @@ DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MAX_PERIODS = 4
 
 REQUEST_PACE = 0.3
-STARTED_WAIT_TIMEOUT = 300
+STARTED_WAIT_TIMEOUT = 600
 WRITE_VERIFY_DELAY = 1.5
 DAY_READ_ATTEMPTS = 3
 

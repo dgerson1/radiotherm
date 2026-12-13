@@ -1,0 +1,20 @@
+{
+  "entity": {
+    "sensor": {
+      "remote_temp": {
+        "default": "mdi:thermometer"
+      },
+      "humidity": {
+        "default": "mdi:water-percent"
+      }
+    },
+    "switch": {
+      "hold": {
+        "default": "mdi:timer-off",
+        "state": {
+          "on": "mdi:timer"
+        }
+      }
+    }
+  }
+}

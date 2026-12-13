@@ -1,0 +1,285 @@
+"""Services for the Radio Thermostat integration."""
+
+import json
+import logging
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+
+from .climate import round_temp
+from .const import (
+    ATTR_DAY,
+    ATTR_HOUR,
+    ATTR_METHOD,
+    ATTR_MINUTE,
+    ATTR_MODE,
+    ATTR_PATH,
+    ATTR_PAYLOAD,
+    ATTR_PERIODS,
+    ATTR_TEMP,
+    COOL,
+    DAYS,
+    DOMAIN,
+    EVENT_RAW_RESPONSE,
+    HEAT,
+    MAX_PERIODS,
+    SERVICE_CLEAR_REMOTE_TEMP,
+    SERVICE_RAW_REQUEST,
+    SERVICE_SET_PROGRAM,
+    SERVICE_SET_REMOTE_TEMP,
+    SERVICE_SET_TEMPORARY_TEMPERATURE,
+    SERVICE_SYNC_TIME,
+)
+from .coordinator import RadioThermUpdateCoordinator
+from .util import async_set_time
+
+_LOGGER = logging.getLogger(__name__)
+
+ENTITY_SCHEMA = vol.Schema(
+    {vol.Required(ATTR_ENTITY_ID): cv.entity_ids},
+    extra=vol.ALLOW_EXTRA,
+)
+
+SET_REMOTE_TEMP_SCHEMA = ENTITY_SCHEMA.extend(
+    {vol.Required(ATTR_TEMP): vol.All(vol.Coerce(float), vol.Range(-40, 127))}
+)
+
+SET_TEMPORARY_TEMP_SCHEMA = ENTITY_SCHEMA.extend(
+    {vol.Required(ATTR_TEMP): vol.All(vol.Coerce(float), vol.Range(1, 99))}
+)
+
+SET_PROGRAM_SCHEMA = ENTITY_SCHEMA.extend(
+    {
+        vol.Required(ATTR_MODE): vol.In([HEAT, COOL]),
+        vol.Required(ATTR_DAY): vol.In(DAYS),
+        vol.Required(ATTR_PERIODS): vol.All(
+            cv.ensure_list,
+            vol.Length(min=1, max=MAX_PERIODS),
+            [
+                {
+                    vol.Required(ATTR_HOUR): vol.All(
+                        vol.Coerce(int), vol.Range(0, 23)
+                    ),
+                    vol.Required(ATTR_MINUTE): vol.All(
+                        vol.Coerce(int), vol.Range(0, 59)
+                    ),
+                    vol.Required(ATTR_TEMP): vol.All(
+                        vol.Coerce(float), vol.Range(1, 99)
+                    ),
+                }
+            ],
+        ),
+    }
+)
+
+RAW_REQUEST_SCHEMA = ENTITY_SCHEMA.extend(
+    {
+        vol.Required(ATTR_PATH): vol.All(str, vol.Length(min=1, max=128)),
+        vol.Required(ATTR_METHOD, default="get"): vol.In(["get", "post"]),
+        vol.Optional(ATTR_PAYLOAD, default={}): dict,
+    }
+)
+
+
+class RadiothermServiceError(HomeAssistantError):
+    """Error raised by a radiotherm service call."""
+
+
+def _get_coordinator(
+    hass: HomeAssistant, entity_id: str
+) -> RadioThermUpdateCoordinator:
+    """Resolve the coordinator that owns an entity."""
+    registry = er.async_get(hass)
+    registry_entry = registry.async_get(entity_id)
+    if registry_entry is None or registry_entry.platform != DOMAIN:
+        raise RadiothermServiceError(f"{entity_id} is not a {DOMAIN} entity")
+    if registry_entry.config_entry_id is None:
+        raise RadiothermServiceError(f"{entity_id} has no config entry")
+    coordinator = hass.data.get(DOMAIN, {}).get(registry_entry.config_entry_id)
+    if coordinator is None:
+        raise RadiothermServiceError(
+            f"{entity_id} belongs to an unloaded {DOMAIN} config entry"
+        )
+    return coordinator
+
+
+def _for_each_entity(
+    hass: HomeAssistant, call: ServiceCall
+) -> list[RadioThermUpdateCoordinator]:
+    """Resolve the coordinators for all entities in a service call."""
+    coordinators: list[RadioThermUpdateCoordinator] = []
+    for entity_id in call.data[ATTR_ENTITY_ID]:
+        coordinator = _get_coordinator(hass, entity_id)
+        if coordinator not in coordinators:
+            coordinators.append(coordinator)
+    return coordinators
+
+
+def _build_program(periods: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    """Build a program payload; the device API expects exactly 4 periods."""
+    while len(periods) < MAX_PERIODS:
+        periods.append(periods[-1])
+    return {
+        "hour": [period[ATTR_HOUR] for period in periods],
+        "minutes": [period[ATTR_MINUTE] for period in periods],
+        "temp": [round_temp(period[ATTR_TEMP]) for period in periods],
+    }
+
+
+def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -> Any:
+    """Perform a raw request against the thermostat REST API."""
+    relative_url = path.strip("/")
+    if "://" in relative_url or " " in relative_url:
+        raise RadiothermServiceError(f"Invalid path: {path}")
+    if method == "post":
+        response = device.post(relative_url, json.dumps(payload).encode("utf-8"))
+    else:
+        response = device.get(relative_url)
+    body = response.read().decode("utf-8")
+    try:
+        return json.loads(body)
+    except ValueError:
+        return body
+
+
+def _set_temporary_auto(device: Any, temperature: float) -> None:
+    """Set temporary temperatures for both heat and cool in auto mode."""
+    device.it_heat = temperature
+    device.it_cool = temperature
+
+
+async def async_handle_sync_time(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Sync the Home Assistant time to the thermostat."""
+    for coordinator in _for_each_entity(hass, call):
+        await async_set_time(hass, coordinator.init_data.tstat)
+        await coordinator.async_request_refresh()
+
+
+async def async_handle_set_remote_temp(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Set the remote temperature reported to the thermostat."""
+    for coordinator in _for_each_entity(hass, call):
+        temperature = round_temp(call.data[ATTR_TEMP])
+        device = coordinator.init_data.tstat
+        await hass.async_add_executor_job(
+            lambda device=device: setattr(device, "rem_temp", temperature)
+        )
+        coordinator.remote_temp = temperature
+        await coordinator.async_request_refresh()
+
+
+async def async_handle_clear_remote_temp(
+    hass: HomeAssistant, call: ServiceCall
+) -> None:
+    """Clear the remote temperature mode on the thermostat."""
+    for coordinator in _for_each_entity(hass, call):
+        device = coordinator.init_data.tstat
+        await hass.async_add_executor_job(
+            lambda device=device: setattr(device, "rem_mode", 0)
+        )
+        coordinator.remote_temp = None
+        await coordinator.async_request_refresh()
+
+
+async def async_handle_set_temporary_temperature(
+    hass: HomeAssistant, call: ServiceCall
+) -> None:
+    """Set an indefinite temporary (override) temperature on the thermostat."""
+    temperature = round_temp(call.data[ATTR_TEMP])
+    for coordinator in _for_each_entity(hass, call):
+        tmode = coordinator.data.tstat["tmode"]
+        if tmode == 1:
+            field = "it_heat"
+        elif tmode == 2:
+            field = "it_cool"
+        elif tmode == 3:
+            field = None
+        else:
+            raise RadiothermServiceError(
+                "Cannot set a temporary temperature while the thermostat is off"
+            )
+        device = coordinator.init_data.tstat
+        if field is None:
+            await hass.async_add_executor_job(_set_temporary_auto, device, temperature)
+        else:
+            await hass.async_add_executor_job(
+                lambda device=device, field=field: setattr(device, field, temperature)
+            )
+        await coordinator.async_request_refresh()
+
+
+async def async_handle_set_program(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Set the program for a day on the thermostat."""
+    mode = call.data[ATTR_MODE]
+    day = call.data[ATTR_DAY]
+    program = _build_program(call.data[ATTR_PERIODS])
+    for coordinator in _for_each_entity(hass, call):
+        device = coordinator.init_data.tstat
+        await hass.async_add_executor_job(device.set_day_program, mode, day, program)
+        await coordinator.async_request_refresh()
+
+
+async def async_handle_raw_request(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Perform a raw request against the thermostat REST API."""
+    method = call.data[ATTR_METHOD]
+    path = call.data[ATTR_PATH]
+    payload = call.data[ATTR_PAYLOAD]
+    for coordinator in _for_each_entity(hass, call):
+        device = coordinator.init_data.tstat
+        result = await hass.async_add_executor_job(
+            _raw_request, device, method, path, payload
+        )
+        hass.bus.async_fire(
+            EVENT_RAW_RESPONSE,
+            {
+                ATTR_ENTITY_ID: call.data[ATTR_ENTITY_ID],
+                ATTR_METHOD: method,
+                ATTR_PATH: path,
+                ATTR_PAYLOAD: payload,
+                "response": result,
+            },
+        )
+        await coordinator.async_request_refresh()
+
+
+@callback
+def async_setup_services(hass: HomeAssistant) -> None:
+    """Set up the radiotherm services."""
+    hass.services.async_register(
+        DOMAIN, SERVICE_SYNC_TIME, async_handle_sync_time, schema=ENTITY_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_REMOTE_TEMP,
+        async_handle_set_remote_temp,
+        schema=SET_REMOTE_TEMP_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_CLEAR_REMOTE_TEMP,
+        async_handle_clear_remote_temp,
+        schema=ENTITY_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_TEMPORARY_TEMPERATURE,
+        async_handle_set_temporary_temperature,
+        schema=SET_TEMPORARY_TEMP_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_PROGRAM,
+        async_handle_set_program,
+        schema=SET_PROGRAM_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RAW_REQUEST,
+        async_handle_raw_request,
+        schema=RAW_REQUEST_SCHEMA,
+    )

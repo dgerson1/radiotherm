@@ -1,0 +1,151 @@
+sync_time:
+  fields:
+    entity_id:
+      required: true
+      example: climate.thermostat
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: radiotherm
+              domain: climate
+
+set_remote_temp:
+  fields:
+    entity_id:
+      required: true
+      example: climate.thermostat
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: radiotherm
+              domain: climate
+    temp:
+      required: true
+      example: 71.5
+      selector:
+        number:
+          min: -40
+          max: 127
+          step: 0.5
+          mode: box
+
+clear_remote_temp:
+  fields:
+    entity_id:
+      required: true
+      example: climate.thermostat
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: radiotherm
+              domain: climate
+
+set_temporary_temperature:
+  fields:
+    entity_id:
+      required: true
+      example: climate.thermostat
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: radiotherm
+              domain: climate
+    temp:
+      required: true
+      example: 72
+      selector:
+        number:
+          min: 1
+          max: 99
+          step: 0.5
+          mode: box
+
+set_program:
+  fields:
+    entity_id:
+      required: true
+      example: climate.thermostat
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: radiotherm
+              domain: climate
+    mode:
+      required: true
+      example: heat
+      selector:
+        select:
+          options:
+            - label: Heat
+              value: heat
+            - label: Cool
+              value: cool
+    day:
+      required: true
+      example: mon
+      selector:
+        select:
+          options:
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+    periods:
+      required: true
+      example:
+        - hour: 6
+          minute: 0
+          temp: 70
+        - hour: 8
+          minute: 30
+          temp: 62
+      selector:
+        object:
+
+raw_request:
+  fields:
+    entity_id:
+      required: true
+      example: climate.thermostat
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: radiotherm
+              domain: climate
+    path:
+      required: true
+      example: tstat
+      selector:
+        text:
+    method:
+      required: false
+      default: get
+      selector:
+        select:
+          options:
+            - label: GET
+              value: get
+            - label: POST
+              value: post
+    payload:
+      required: false
+      default: {}
+      example: {}
+      selector:
+        object:

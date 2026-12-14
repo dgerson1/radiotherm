@@ -54,6 +54,7 @@ COOL = "cool"
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 MAX_PERIODS = 4
+MAX_RESPONSE_BYTES = 65536
 
 REQUEST_PACE = 0.3
 STARTED_WAIT_TIMEOUT = 600

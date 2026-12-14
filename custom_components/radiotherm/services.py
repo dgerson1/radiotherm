@@ -1,8 +1,11 @@
 """Services for the Radio Thermostat integration."""
 
 import functools
+import ipaddress
 import json
 import logging
+import re
+import socket
 import time
 from typing import Any
 
@@ -34,6 +37,7 @@ from .const import (
     EVENT_PROGRAM,
     EVENT_RAW_RESPONSE,
     EVENT_SETTINGS,
+    MAX_RESPONSE_BYTES,
     REQUEST_PACE,
     WRITE_VERIFY_DELAY,
     DAY_READ_ATTEMPTS,
@@ -53,6 +57,8 @@ from .coordinator import RadioThermUpdateCoordinator
 from .util import async_set_time
 
 _LOGGER = logging.getLogger(__name__)
+
+_PATH_RE = re.compile(r"^[A-Za-z0-9_/-]+$")
 
 ENTITY_SCHEMA = vol.Schema(
     {vol.Required(ATTR_ENTITY_ID): cv.entity_ids},
@@ -231,18 +237,34 @@ def _set_day_program(
     )
 
 
+def _is_local_host(host: str) -> bool:
+    """Return whether the host resolves to a local network address."""
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            addr = ipaddress.ip_address(socket.gethostbyname(host))
+        except (OSError, ValueError):
+            return False
+    return addr.is_private
+
+
 def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -> Any:
     """Perform a raw request against the thermostat REST API."""
     relative_url = path.strip("/")
-    if "://" in relative_url or " " in relative_url:
+    if not _PATH_RE.fullmatch(relative_url):
         raise RadiothermServiceError(f"Invalid path: {path}")
+    if method == "post" and not _is_local_host(device.host):
+        raise RadiothermServiceError(
+            "Writes are restricted to thermostats on the local network"
+        )
     if method == "post":
         response = device.post(relative_url, json.dumps(payload).encode("utf-8"))
     else:
         response = device.get(relative_url)
     if response is None:
         return None
-    body = response.read().decode("utf-8")
+    body = response.read(MAX_RESPONSE_BYTES).decode("utf-8")
     try:
         return json.loads(body)
     except ValueError:

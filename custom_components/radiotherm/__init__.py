@@ -1,7 +1,6 @@
 """The Radio Thermostat integration."""
 
 import asyncio
-import json
 import logging
 import shutil
 import time
@@ -44,12 +43,12 @@ CARD_URL = "/radiotherm-www/" + CARD_FILENAME
 LOCAL_CARD_URL = "/local/" + CARD_FILENAME
 
 
-def _card_version() -> str:
+async def _async_card_version(hass: HomeAssistant) -> str:
     """Return the integration version, used to cache-bust the card URL."""
     try:
-        manifest = json.loads((Path(__file__).parent / "manifest.json").read_text())
-        return manifest["version"]
-    except (OSError, ValueError, KeyError):
+        integration = await async_get_integration(hass, DOMAIN)
+        return str(integration.version or "0")
+    except Exception:
         return "0"
 
 
@@ -116,7 +115,7 @@ async def _register_program_card(hass: HomeAssistant) -> None:
             source,
         )
         return
-    version = await hass.async_add_executor_job(_card_version)
+    version = await _async_card_version(hass)
     url = f"{CARD_URL}?v={version}"
     try:
         if StaticPathConfig is None:

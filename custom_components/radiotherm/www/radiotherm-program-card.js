@@ -224,6 +224,7 @@ function el(tag, attrs = {}, ...children) {
     else if (key === "text") node.textContent = value;
     else if (key.startsWith("on") && typeof value === "function")
       node.addEventListener(key.slice(2), value);
+    else if (key.startsWith("on")) continue;
     else if (key === "disabled") {
       if (value) node.disabled = true;
     } else node.setAttribute(key, String(value));

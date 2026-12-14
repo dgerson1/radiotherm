@@ -10,6 +10,8 @@ const DAY_LABELS = {
 };
 const MAX_PERIODS = 4;
 const WRITE_PACE_MS = 1500;
+const AUTO_REFRESH_MIN_MS = 60000;
+const AUTO_REFRESH_MAX_MS = 600000;
 
 const CSS_TEXT = `
   ha-card {
@@ -256,6 +258,9 @@ class RadiothermProgramCard extends HTMLElement {
     this._signature = null;
     this._refreshing = null;
     this._refreshError = null;
+    this._autoTimer = null;
+    this._autoAt = null;
+    this._autoAttempt = 0;
   }
 
   setConfig(config) {
@@ -273,7 +278,18 @@ class RadiothermProgramCard extends HTMLElement {
     this._signature = null;
     this._refreshing = null;
     this._refreshError = null;
+    this._autoTimer = null;
+    this._autoAt = null;
+    this._autoAttempt = 0;
     this._render();
+  }
+
+  disconnectedCallback() {
+    if (this._autoTimer) {
+      clearTimeout(this._autoTimer);
+      this._autoTimer = null;
+      this._autoAt = null;
+    }
   }
 
   set hass(hass) {
@@ -413,6 +429,68 @@ class RadiothermProgramCard extends HTMLElement {
     }
   }
 
+  _missingModes() {
+    const missing = [];
+    for (const mode of ["heat", "cool"]) {
+      const program = this._programData(mode);
+      if (!program) {
+        missing.push(mode);
+      } else if (
+        DAYS.some((day) => !(program[day] || []).length)
+      ) {
+        missing.push(mode);
+      }
+    }
+    return missing;
+  }
+
+  _scheduleAutoRefresh() {
+    const missing = this._missingModes();
+    if (!missing.length) {
+      if (this._autoTimer) {
+        clearTimeout(this._autoTimer);
+        this._autoTimer = null;
+      }
+      this._autoAt = null;
+      this._autoAttempt = 0;
+      return;
+    }
+    if (this._autoTimer) return;
+    const delay = Math.min(
+      AUTO_REFRESH_MIN_MS * 2 ** this._autoAttempt,
+      AUTO_REFRESH_MAX_MS
+    );
+    this._autoAt = Date.now() + delay;
+    this._autoTimer = setTimeout(() => {
+      this._autoTimer = null;
+      this._autoAt = null;
+      this._runAutoRefresh(missing);
+    }, delay);
+  }
+
+  _runAutoRefresh(missing) {
+    if (!this.isConnected) return;
+    if (this._refreshing || this._writing) {
+      this._scheduleAutoRefresh();
+      return;
+    }
+    this._autoAttempt += 1;
+    const mode = missing.includes(this._mode) ? this._mode : missing[0];
+    this._refresh(mode);
+  }
+
+  _autoStatus() {
+    if (!this._autoAt) return null;
+    const secs = Math.max(0, Math.round((this._autoAt - Date.now()) / 1000));
+    return el("span", {
+      class: "poll slow",
+      title:
+        "Some schedule data is missing; the card re-reads it from the " +
+        "thermostat automatically and backs off if the device stays busy",
+      text: `Auto: ${secs}s`,
+    });
+  }
+
   _pollInfo() {
     const attrs = this._hass?.states?.[this.config.entity]?.attributes;
     if (!attrs) return { interval: null, count: 0 };
@@ -424,6 +502,7 @@ class RadiothermProgramCard extends HTMLElement {
 
   _update() {
     if (!this._hass || !this.config) return;
+    this._scheduleAutoRefresh();
     const heat = this._programData("heat");
     const cool = this._programData("cool");
     const poll = this._pollInfo();
@@ -646,6 +725,7 @@ class RadiothermProgramCard extends HTMLElement {
         { class: "meta" },
         el("span", { text: `Read: ${fmtReadTime(this._lastRead(mode))}` }),
         this._pollStatus(),
+        this._autoStatus(),
         el("button", {
           class: "small",
           text: this._refreshing === mode ? "Reading\u2026" : "Refresh",

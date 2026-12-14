@@ -465,11 +465,39 @@ async def async_handle_set_program(hass: HomeAssistant, call: ServiceCall) -> No
         await coordinator.async_request_refresh()
 
 
+def _merge_program(
+    mode: str,
+    old: Any,
+    new: dict[str, list[dict[str, Any]]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Keep previously read day programs when a refresh read came back empty.
+
+    A single busy day read (the device answers {"error": -1} while it is
+    working) must not wipe a day that was read successfully earlier.
+    """
+    if not isinstance(old, dict):
+        return new
+    merged = dict(new)
+    for day, periods in old.items():
+        if periods and not merged.get(day):
+            _LOGGER.debug(
+                "Program %s %s read came back empty; keeping the previously "
+                "stored schedule",
+                mode,
+                day,
+            )
+            merged[day] = periods
+    return merged
+
+
 async def async_fetch_program(
     hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator, mode: str
 ) -> dict[str, list[dict[str, Any]]]:
     """Read the stored week program for a mode from the thermostat."""
     program = await _fetch_program(coordinator.init_data.client, mode, None)
+    program = _merge_program(
+        mode, coordinator.program.get(mode, {}).get("week"), program
+    )
     coordinator.program[mode] = {
         "week": program,
         "fetched_at": dt_util.now().isoformat(timespec="seconds"),
@@ -486,6 +514,9 @@ async def async_handle_get_program(hass: HomeAssistant, call: ServiceCall) -> No
             program = await async_fetch_program(hass, coordinator, mode)
         else:
             program = await _fetch_program(coordinator.init_data.client, mode, day)
+            program = _merge_program(
+                mode, coordinator.program.get(mode, {}).get("week"), program
+            )
             coordinator.program[mode] = {
                 "week": program,
                 "fetched_at": dt_util.now().isoformat(timespec="seconds"),

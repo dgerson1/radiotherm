@@ -21,7 +21,6 @@ class RadioThermostatEntity(CoordinatorEntity[RadioThermUpdateCoordinator]):
         """Initialize the entity."""
         super().__init__(coordinator)
         self.init_data = coordinator.init_data
-        self.device = coordinator.init_data.tstat
         self._attr_device_info = DeviceInfo(
             name=self.init_data.name,
             model=self.init_data.model,

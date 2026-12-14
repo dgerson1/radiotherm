@@ -38,13 +38,9 @@ class RadioThermHoldSwitch(RadioThermostatEntity, SwitchEntity):
         data = self.data.tstat
         self._attr_is_on = bool(data["hold"])
 
-    def _set_hold(self, hold: bool) -> None:
-        """Set hold mode."""
-        self.device.hold = int(hold)
-
     async def _async_set_hold(self, hold: bool) -> None:
         """Set hold mode."""
-        await self.hass.async_add_executor_job(self._set_hold, hold)
+        await self.init_data.client.async_post_checked("tstat", {"hold": int(hold)})
         self._attr_is_on = hold
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

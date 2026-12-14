@@ -1,17 +1,11 @@
 """Services for the Radio Thermostat integration."""
 
+import asyncio
 import functools
-import ipaddress
-import json
 import logging
-import re
-import socket
-import time
 from typing import Any
 
 import voluptuous as vol
-from radiotherm.validate import RadiothermTstatError
-from urllib.error import URLError
 
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -20,6 +14,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from .client import RadioThermClient, RadiothermTstatError
 from .climate import round_temp
 from .const import (
     ATTR_DAY,
@@ -37,7 +32,6 @@ from .const import (
     EVENT_PROGRAM,
     EVENT_RAW_RESPONSE,
     EVENT_SETTINGS,
-    MAX_RESPONSE_BYTES,
     REQUEST_PACE,
     WRITE_VERIFY_DELAY,
     DAY_READ_ATTEMPTS,
@@ -57,8 +51,6 @@ from .coordinator import RadioThermUpdateCoordinator
 from .util import async_set_time
 
 _LOGGER = logging.getLogger(__name__)
-
-_PATH_RE = re.compile(r"^[A-Za-z0-9_/-]+$")
 
 ENTITY_SCHEMA = vol.Schema(
     {vol.Required(ATTR_ENTITY_ID): cv.entity_ids},
@@ -177,8 +169,8 @@ def _flat_day_program(periods: list[dict[str, Any]]) -> list[int]:
     return flat
 
 
-def _set_day_program(
-    device: Any, mode: str, day: str, periods: list[dict[str, Any]]
+async def _set_day_program(
+    client: RadioThermClient, mode: str, day: str, periods: list[dict[str, Any]]
 ) -> None:
     """Write a day program, verifying the device stored it.
 
@@ -189,29 +181,22 @@ def _set_day_program(
     wanted = _program_tuples(list(periods))
     payload = {str(DAYS.index(day)): _flat_day_program(list(periods))}
     try:
-        response = device.set_day_program(mode, day, payload)
-        body = (
-            response.read().decode("utf-8")
-            if response is not None
-            else ""
-        )
-    except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+        await client.async_post_checked(f"tstat/program/{mode}/{day}", payload)
+    except (RadiothermTstatError, TimeoutError, OSError, ValueError) as ex:
         raise RadiothermServiceError(
             f"{mode}/{day} program write failed: {ex}"
         ) from ex
-    if body and "error" in body:
-        _LOGGER.warning(
-            "%s/%s program write returned an error response: %s",
-            mode,
-            day,
-            _preview(body),
-        )
     url = f"tstat/program/{mode}/{day}"
     for attempt in range(3):
-        time.sleep(WRITE_VERIFY_DELAY if attempt == 0 else REQUEST_PACE)
+        await asyncio.sleep(WRITE_VERIFY_DELAY if attempt == 0 else REQUEST_PACE)
         try:
-            raw = _raw_request(device, "get", url, {})
-        except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+            raw = await _raw_request(client, "get", url, {})
+        except (
+            RadiothermTstatError,
+            RadiothermServiceError,
+            TimeoutError,
+            OSError,
+        ) as ex:
             _LOGGER.debug("%s/%s verify read failed: %s", mode, day, ex)
             continue
         if isinstance(raw, dict) and "error" in raw:
@@ -237,64 +222,42 @@ def _set_day_program(
     )
 
 
-def _is_local_host(host: str) -> bool:
-    """Return whether the host resolves to a local network address."""
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        try:
-            addr = ipaddress.ip_address(socket.gethostbyname(host))
-        except (OSError, ValueError):
-            return False
-    return addr.is_private
-
-
-def _raw_request(device: Any, method: str, path: str, payload: dict[str, Any]) -> Any:
+async def _raw_request(
+    client: RadioThermClient, method: str, path: str, payload: dict[str, Any]
+) -> Any:
     """Perform a raw request against the thermostat REST API."""
-    relative_url = path.strip("/")
-    if not _PATH_RE.fullmatch(relative_url):
-        raise RadiothermServiceError(f"Invalid path: {path}")
-    if method == "post" and not _is_local_host(device.host):
-        raise RadiothermServiceError(
-            "Writes are restricted to thermostats on the local network"
-        )
-    if method == "post":
-        response = device.post(relative_url, json.dumps(payload).encode("utf-8"))
-    else:
-        response = device.get(relative_url)
-    if response is None:
-        return None
-    body = response.read(MAX_RESPONSE_BYTES).decode("utf-8")
     try:
-        return json.loads(body)
-    except ValueError:
-        return body
+        if method == "post":
+            return await client.async_post(path, payload)
+        return await client.async_get(path)
+    except ValueError as ex:
+        raise RadiothermServiceError(str(ex)) from ex
 
 
-def _fetch_settings(device: Any) -> dict[str, Any]:
+async def _fetch_settings(client: RadioThermClient) -> dict[str, Any]:
     """Read the configuration endpoints from the thermostat."""
     settings: dict[str, Any] = {}
     for index, (key, path) in enumerate(SETTINGS_ENDPOINTS.items()):
         if index:
-            time.sleep(REQUEST_PACE)
+            await asyncio.sleep(REQUEST_PACE)
         try:
-            settings[key] = _raw_request(device, "get", path, {})
+            settings[key] = await _raw_request(client, "get", path, {})
         except (
-            AttributeError,
-            ValueError,
             RadiothermTstatError,
+            RadiothermServiceError,
             TimeoutError,
-            URLError,
             OSError,
         ):
             continue
     return settings
 
 
-def _set_temporary_auto(device: Any, temperature: float) -> None:
+async def _set_temporary_auto(
+    client: RadioThermClient, temperature: float
+) -> None:
     """Set temporary temperatures for both heat and cool in auto mode."""
-    device.it_heat = temperature
-    device.it_cool = temperature
+    await client.async_post_checked("tstat", {"it_heat": temperature})
+    await client.async_post_checked("tstat", {"it_cool": temperature})
 
 
 def _preview(value: Any, limit: int = 400) -> str:
@@ -357,19 +320,26 @@ def _periods_from_day(day_data: Any) -> list[dict[str, Any]]:
     return []
 
 
-def _fetch_day_program(device: Any, mode: str, day: str) -> list[dict[str, Any]]:
+async def _fetch_day_program(
+    client: RadioThermClient, mode: str, day: str
+) -> list[dict[str, Any]]:
     """Read the stored program for a single day from the thermostat."""
     raw: Any = None
     for attempt in range(DAY_READ_ATTEMPTS):
         try:
-            raw = _raw_request(device, "get", f"tstat/program/{mode}/{day}", {})
-        except (AttributeError, ValueError, URLError, TimeoutError, OSError) as ex:
+            raw = await _raw_request(client, "get", f"tstat/program/{mode}/{day}", {})
+        except (
+            RadiothermTstatError,
+            RadiothermServiceError,
+            TimeoutError,
+            OSError,
+        ) as ex:
             _LOGGER.debug("%s/%s program read failed: %s", mode, day, ex)
             return []
         if not (isinstance(raw, dict) and "error" in raw):
             break
         if attempt + 1 < DAY_READ_ATTEMPTS:
-            time.sleep(REQUEST_PACE)
+            await asyncio.sleep(REQUEST_PACE)
         else:
             _LOGGER.warning(
                 "%s/%s program read returned an error after %d attempts: %s",
@@ -399,15 +369,15 @@ def _fetch_day_program(device: Any, mode: str, day: str) -> list[dict[str, Any]]
     return periods
 
 
-def _fetch_program(
-    device: Any, mode: str, day: str | None
+async def _fetch_program(
+    client: RadioThermClient, mode: str, day: str | None
 ) -> dict[str, list[dict[str, Any]]]:
     """Read the stored program from the thermostat."""
     if day is not None:
-        return {day: _fetch_day_program(device, mode, day)}
+        return {day: await _fetch_day_program(client, mode, day)}
     try:
-        week = getattr(device, f"program_{mode}")["raw"] or {}
-    except (AttributeError, URLError, TimeoutError, OSError) as ex:
+        week = await client.async_get_checked(f"tstat/program/{mode}") or {}
+    except (RadiothermTstatError, TimeoutError, OSError) as ex:
         _LOGGER.debug("%s week program read failed, using per-day reads: %s", mode, ex)
         week = None
     if isinstance(week, dict):
@@ -425,15 +395,15 @@ def _fetch_program(
     week_by_day: dict[str, list[dict[str, Any]]] = {}
     for index, entry_day in enumerate(DAYS):
         if index:
-            time.sleep(REQUEST_PACE)
-        week_by_day[entry_day] = _fetch_day_program(device, mode, entry_day)
+            await asyncio.sleep(REQUEST_PACE)
+        week_by_day[entry_day] = await _fetch_day_program(client, mode, entry_day)
     return week_by_day
 
 
 async def async_handle_sync_time(hass: HomeAssistant, call: ServiceCall) -> None:
     """Sync the Home Assistant time to the thermostat."""
     for coordinator in _for_each_entity(hass, call):
-        await async_set_time(hass, coordinator.init_data.tstat)
+        await async_set_time(coordinator.init_data.client)
         await coordinator.async_request_refresh()
 
 
@@ -441,9 +411,8 @@ async def async_handle_set_remote_temp(hass: HomeAssistant, call: ServiceCall) -
     """Set the remote temperature reported to the thermostat."""
     for coordinator in _for_each_entity(hass, call):
         temperature = round_temp(call.data[ATTR_TEMP])
-        device = coordinator.init_data.tstat
-        await hass.async_add_executor_job(
-            lambda device=device: setattr(device, "rem_temp", temperature)
+        await coordinator.init_data.client.async_post_checked(
+            "tstat/remote_temp", {"rem_temp": temperature}
         )
         coordinator.remote_temp = temperature
         await coordinator.async_request_refresh()
@@ -454,9 +423,8 @@ async def async_handle_clear_remote_temp(
 ) -> None:
     """Clear the remote temperature mode on the thermostat."""
     for coordinator in _for_each_entity(hass, call):
-        device = coordinator.init_data.tstat
-        await hass.async_add_executor_job(
-            lambda device=device: setattr(device, "rem_mode", 0)
+        await coordinator.init_data.client.async_post_checked(
+            "tstat/remote_temp", {"rem_mode": 0}
         )
         coordinator.remote_temp = None
         await coordinator.async_request_refresh()
@@ -470,22 +438,20 @@ async def async_handle_set_temporary_temperature(
     for coordinator in _for_each_entity(hass, call):
         tmode = coordinator.data.tstat["tmode"]
         if tmode == 1:
-            field = "it_heat"
+            payload = {"it_heat": temperature}
         elif tmode == 2:
-            field = "it_cool"
+            payload = {"it_cool": temperature}
         elif tmode == 3:
-            field = None
+            payload = None
         else:
             raise RadiothermServiceError(
                 "Cannot set a temporary temperature while the thermostat is off"
             )
-        device = coordinator.init_data.tstat
-        if field is None:
-            await hass.async_add_executor_job(_set_temporary_auto, device, temperature)
+        client = coordinator.init_data.client
+        if payload is None:
+            await _set_temporary_auto(client, temperature)
         else:
-            await hass.async_add_executor_job(
-                lambda device=device, field=field: setattr(device, field, temperature)
-            )
+            await client.async_post_checked("tstat", payload)
         await coordinator.async_request_refresh()
 
 
@@ -495,10 +461,7 @@ async def async_handle_set_program(hass: HomeAssistant, call: ServiceCall) -> No
     day = call.data[ATTR_DAY]
     periods = call.data[ATTR_PERIODS]
     for coordinator in _for_each_entity(hass, call):
-        device = coordinator.init_data.tstat
-        await hass.async_add_executor_job(
-            _set_day_program, device, mode, day, periods
-        )
+        await _set_day_program(coordinator.init_data.client, mode, day, periods)
         await coordinator.async_request_refresh()
 
 
@@ -506,8 +469,7 @@ async def async_fetch_program(
     hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator, mode: str
 ) -> dict[str, list[dict[str, Any]]]:
     """Read the stored week program for a mode from the thermostat."""
-    device = coordinator.init_data.tstat
-    program = await hass.async_add_executor_job(_fetch_program, device, mode, None)
+    program = await _fetch_program(coordinator.init_data.client, mode, None)
     coordinator.program[mode] = {
         "week": program,
         "fetched_at": dt_util.now().isoformat(timespec="seconds"),
@@ -523,10 +485,7 @@ async def async_handle_get_program(hass: HomeAssistant, call: ServiceCall) -> No
         if day is None:
             program = await async_fetch_program(hass, coordinator, mode)
         else:
-            device = coordinator.init_data.tstat
-            program = await hass.async_add_executor_job(
-                _fetch_program, device, mode, day
-            )
+            program = await _fetch_program(coordinator.init_data.client, mode, day)
             coordinator.program[mode] = {
                 "week": program,
                 "fetched_at": dt_util.now().isoformat(timespec="seconds"),
@@ -547,8 +506,7 @@ async def async_fetch_settings(
     hass: HomeAssistant, coordinator: RadioThermUpdateCoordinator
 ) -> dict[str, Any]:
     """Read all configuration endpoints from the thermostat."""
-    device = coordinator.init_data.tstat
-    settings = await hass.async_add_executor_job(_fetch_settings, device)
+    settings = await _fetch_settings(coordinator.init_data.client)
     coordinator.settings = {
         "settings": settings,
         "fetched_at": dt_util.now().isoformat(timespec="seconds"),
@@ -578,9 +536,8 @@ async def async_handle_raw_request(hass: HomeAssistant, call: ServiceCall) -> No
     path = call.data[ATTR_PATH]
     payload = call.data[ATTR_PAYLOAD]
     for coordinator in _for_each_entity(hass, call):
-        device = coordinator.init_data.tstat
-        result = await hass.async_add_executor_job(
-            _raw_request, device, method, path, payload
+        result = await _raw_request(
+            coordinator.init_data.client, method, path, payload
         )
         hass.bus.async_fire(
             EVENT_RAW_RESPONSE,

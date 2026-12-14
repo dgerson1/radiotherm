@@ -3,10 +3,8 @@
 import ipaddress
 import logging
 from typing import Any, override
-from urllib.error import URLError
 
 import voluptuous as vol
-from radiotherm.validate import RadiothermTstatError
 
 from homeassistant.config_entries import (
     ConfigFlow,
@@ -22,6 +20,7 @@ try:
 except ImportError:
     from homeassistant.components.dhcp import DhcpServiceInfo
 
+from .client import RadiothermTstatError
 from .const import CONF_HOLD_TEMP, DOMAIN
 from .coordinator import RadioThermConfigEntry
 from .data import RadioThermInitData, async_get_init_data
@@ -37,7 +36,7 @@ async def validate_connection(hass: HomeAssistant, host: str) -> RadioThermInitD
     """Validate the connection."""
     try:
         return await async_get_init_data(hass, host)
-    except (TimeoutError, RadiothermTstatError, URLError, OSError) as ex:
+    except (TimeoutError, RadiothermTstatError, OSError) as ex:
         raise CannotConnect(f"Failed to connect to {host}: {ex}") from ex
 
 

@@ -7,9 +7,6 @@ import time
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
-from urllib.error import URLError
-
-from radiotherm.validate import RadiothermTstatError
 
 from homeassistant.components import frontend
 from homeassistant.const import CONF_HOST, Platform
@@ -19,6 +16,7 @@ from homeassistant.helpers import start as ha_start
 from homeassistant.loader import async_get_integration
 
 from . import services
+from .client import RadiothermTstatError
 from .const import COOL, DOMAIN, HEAT, IMPORT_DELAY, REQUEST_PACE, STARTED_WAIT_TIMEOUT
 from .coordinator import RadioThermConfigEntry, RadioThermUpdateCoordinator
 from .data import async_get_init_data
@@ -163,13 +161,13 @@ async def _async_call_or_raise_not_ready[_T](
     """Call a coro or raise ConfigEntryNotReady."""
     try:
         return await coro
-    except (RadiothermTstatError, AttributeError) as ex:
+    except RadiothermTstatError as ex:
         msg = f"{host} was busy (invalid value returned): {ex}"
         raise ConfigEntryNotReady(msg) from ex
     except TimeoutError as ex:
         msg = f"{host} timed out waiting for a response: {ex}"
         raise ConfigEntryNotReady(msg) from ex
-    except (OSError, URLError) as ex:
+    except OSError as ex:
         msg = f"{host} connection error: {ex}"
         raise ConfigEntryNotReady(msg) from ex
 
@@ -187,39 +185,21 @@ async def _async_import_device_state(
     # choice
     if coordinator.data is not None and not coordinator.data.tstat["hold"]:
         try:
-            await async_set_time(hass, coordinator.init_data.tstat)
-        except (
-            AttributeError,
-            RadiothermTstatError,
-            TimeoutError,
-            URLError,
-            OSError,
-        ) as ex:
+            await async_set_time(coordinator.init_data.client)
+        except (RadiothermTstatError, TimeoutError, OSError) as ex:
             _LOGGER.warning("Unable to set the time on %s: %s", host, ex)
 
     for mode in (HEAT, COOL):
         await asyncio.sleep(REQUEST_PACE)
         try:
             await services.async_fetch_program(hass, coordinator, mode)
-        except (
-            AttributeError,
-            RadiothermTstatError,
-            TimeoutError,
-            URLError,
-            OSError,
-        ) as ex:
+        except (RadiothermTstatError, TimeoutError, OSError) as ex:
             _LOGGER.warning("Unable to read %s program from %s: %s", mode, host, ex)
 
     await asyncio.sleep(REQUEST_PACE)
     try:
         await services.async_fetch_settings(hass, coordinator)
-    except (
-        AttributeError,
-        RadiothermTstatError,
-        TimeoutError,
-        URLError,
-        OSError,
-    ) as ex:
+    except (RadiothermTstatError, TimeoutError, OSError) as ex:
         _LOGGER.warning("Unable to read settings from %s: %s", host, ex)
 
 

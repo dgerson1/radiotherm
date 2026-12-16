@@ -55,5 +55,17 @@
         }
       }
     }
+  },
+  "state_attributes": {
+    "climate": {
+      "preset_mode": {
+        "state": {
+          "default": "Default",
+          "alternate": "Alternate",
+          "holiday": "Holiday",
+          "hold": "Hold"
+        }
+      }
+    }
   }
 }

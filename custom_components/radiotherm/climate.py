@@ -36,6 +36,8 @@ PRESET_ALTERNATE = "alternate"
 
 PRESET_DEFAULT = "default"
 
+PRESET_HOLD = "hold"
+
 STATE_CIRCULATE = "circulate"
 
 PRESET_MODES = [
@@ -44,6 +46,7 @@ PRESET_MODES = [
     PRESET_ALTERNATE,
     PRESET_AWAY,
     PRESET_HOLIDAY,
+    PRESET_HOLD,
 ]
 
 OPERATION_LIST = [HVACMode.AUTO, HVACMode.COOL, HVACMode.HEAT, HVACMode.OFF]
@@ -150,7 +153,10 @@ class RadioThermostat(RadioThermostatEntity, ClimateEntity):
         data = self.data.tstat
         if self.init_data.is_ct80:
             self._attr_current_humidity = self.data.humidity
-            self._attr_preset_mode = CODE_TO_PRESET_MODE[data["program_mode"]]
+            if data["hold"]:
+                self._attr_preset_mode = PRESET_HOLD
+            else:
+                self._attr_preset_mode = CODE_TO_PRESET_MODE[data["program_mode"]]
         # Map thermostat values into various STATE_ flags.
         self._attr_native_current_temperature = data["temp"]
         self._attr_fan_mode = CODE_TO_FAN_MODE[data["fmode"]]
@@ -229,12 +235,19 @@ class RadioThermostat(RadioThermostatEntity, ClimateEntity):
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Set Preset mode (Home, Alternate, Away, Holiday)."""
+        """Set preset mode (Home, Alternate, Away, Holiday, Hold)."""
         if preset_mode not in PRESET_MODES:
             raise ValueError(f"{preset_mode} is not a valid preset_mode")
-        await self.init_data.client.async_post_checked(
-            "tstat", {"program_mode": PRESET_MODE_TO_CODE[preset_mode]}
-        )
+        client = self.init_data.client
+        if preset_mode == PRESET_HOLD:
+            await client.async_post_checked("tstat", {"hold": 1})
+        else:
+            # Selecting a program preset releases hold so the displayed
+            # preset matches what the thermostat actually follows.
+            await client.async_post_checked("tstat", {"hold": 0})
+            await client.async_post_checked(
+                "tstat", {"program_mode": PRESET_MODE_TO_CODE[preset_mode]}
+            )
         self._attr_preset_mode = preset_mode
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

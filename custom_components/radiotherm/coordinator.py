@@ -19,6 +19,19 @@ UPDATE_INTERVAL = timedelta(seconds=15)
 MAX_UPDATE_INTERVAL = timedelta(seconds=240)
 
 
+def _plausible_humidity(value: Any) -> bool:
+    """Return whether a humidity reading is believable.
+
+    The device answers 0 (not an error payload) when it is busy, and 0%
+    indoor humidity is not physical, so it must not reach statistics.
+    """
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 < value <= 100
+    )
+
+
 class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
     """DataUpdateCoordinator to gather data for radio thermostats."""
 
@@ -79,12 +92,45 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
             return self.data
         except TimeoutError as ex:
             self._back_off()
+            if self.data is not None:
+                _LOGGER.warning(
+                    "%s timed out waiting for a response; keeping previous "
+                    "data so statistics do not gap: %s",
+                    self._description,
+                    ex,
+                )
+                return self.data
             msg = f"{self._description} timed out waiting for a response: {ex}"
             raise UpdateFailed(msg) from ex
         except OSError as ex:
             self._back_off()
+            if self.data is not None:
+                _LOGGER.warning(
+                    "%s connection error; keeping previous data so statistics "
+                    "do not gap: %s",
+                    self._description,
+                    ex,
+                )
+                return self.data
             msg = f"{self._description} connection error: {ex}"
             raise UpdateFailed(msg) from ex
+        data = self._validated_humidity(data)
         self.update_interval = UPDATE_INTERVAL
         self.backoff_count = 0
         return data
+
+    def _validated_humidity(self, data: RadioThermUpdate) -> RadioThermUpdate:
+        """Reject implausible humidity readings (the device reports 0 while busy)."""
+        if _plausible_humidity(data.humidity):
+            return data
+        previous = self.data.humidity if self.data is not None else None
+        if not _plausible_humidity(previous):
+            previous = None
+        if self.init_data.is_ct80:
+            _LOGGER.warning(
+                "%s reported implausible humidity %s; keeping %s",
+                self._description,
+                data.humidity,
+                previous if previous is not None else "no value",
+            )
+        return RadioThermUpdate(data.tstat, previous)

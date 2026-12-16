@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+import time
 from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
@@ -17,6 +18,10 @@ _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = timedelta(seconds=15)
 MAX_UPDATE_INTERVAL = timedelta(seconds=240)
+# Brief timeouts and busy answers keep the last known data so statistics
+# do not gap, but a device that has produced no fresh data for this long
+# is considered down and its entities are marked unavailable.
+DEVICE_FAILURE_TIMEOUT = 900
 
 
 def _plausible_humidity(value: Any) -> bool:
@@ -50,6 +55,7 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
         self.program: dict[str, dict[str, Any]] = {}
         self.settings: dict[str, Any] = {}
         self.backoff_count = 0
+        self._last_success: float | None = None
         super().__init__(
             hass,
             _LOGGER,
@@ -74,6 +80,13 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
         if self.data is not None:
             self.async_set_updated_data(self.data)
 
+    def _prolonged_failure(self) -> bool:
+        """Return whether the device has been silent far too long."""
+        return (
+            self._last_success is not None
+            and time.monotonic() - self._last_success >= DEVICE_FAILURE_TIMEOUT
+        )
+
     @override
     async def _async_update_data(self) -> RadioThermUpdate:
         """Update data from the thermostat."""
@@ -92,7 +105,7 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
             return self.data
         except TimeoutError as ex:
             self._back_off()
-            if self.data is not None:
+            if self.data is not None and not self._prolonged_failure():
                 _LOGGER.warning(
                     "%s timed out waiting for a response; keeping previous "
                     "data so statistics do not gap: %s",
@@ -101,10 +114,17 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
                 )
                 return self.data
             msg = f"{self._description} timed out waiting for a response: {ex}"
+            if self.data is not None:
+                msg = (
+                    f"{self._description} has not produced fresh data for "
+                    f"over {DEVICE_FAILURE_TIMEOUT}s; marking entities "
+                    f"unavailable until it responds again: {ex}"
+                )
+                _LOGGER.error(msg)
             raise UpdateFailed(msg) from ex
         except OSError as ex:
             self._back_off()
-            if self.data is not None:
+            if self.data is not None and not self._prolonged_failure():
                 _LOGGER.warning(
                     "%s connection error; keeping previous data so statistics "
                     "do not gap: %s",
@@ -113,8 +133,16 @@ class RadioThermUpdateCoordinator(DataUpdateCoordinator[RadioThermUpdate]):
                 )
                 return self.data
             msg = f"{self._description} connection error: {ex}"
+            if self.data is not None:
+                msg = (
+                    f"{self._description} has not produced fresh data for "
+                    f"over {DEVICE_FAILURE_TIMEOUT}s; marking entities "
+                    f"unavailable until it responds again: {ex}"
+                )
+                _LOGGER.error(msg)
             raise UpdateFailed(msg) from ex
         data = self._validated_humidity(data)
+        self._last_success = time.monotonic()
         self.update_interval = UPDATE_INTERVAL
         self.backoff_count = 0
         return data

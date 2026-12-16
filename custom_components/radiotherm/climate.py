@@ -2,8 +2,6 @@
 
 from typing import Any, override
 
-import radiotherm
-
 from homeassistant.components.climate import (
     ATTR_TEMPERATURE,
     FAN_AUTO,
@@ -21,9 +19,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    ATTR_BACKOFF,
     ATTR_FAN_ACTION,
     ATTR_HOLD,
     ATTR_OVERRIDE,
+    ATTR_POLL_INTERVAL,
     ATTR_PROGRAM_MODE,
     CONF_HOLD_TEMP,
 )
@@ -127,7 +127,7 @@ class RadioThermostat(RadioThermostatEntity, ClimateEntity):
             | ClimateEntityFeature.TURN_OFF
             | ClimateEntityFeature.TURN_ON
         )
-        if not isinstance(self.device, radiotherm.thermostat.CT80):
+        if not self.init_data.is_ct80:
             return
         self._attr_fan_modes = CT80_FAN_OPERATION_LIST
         self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
@@ -138,21 +138,17 @@ class RadioThermostat(RadioThermostatEntity, ClimateEntity):
         """Turn fan on/off."""
         if (code := FAN_MODE_TO_CODE.get(fan_mode)) is None:
             raise ValueError(f"{fan_mode} is not a valid fan mode")
-        await self.hass.async_add_executor_job(self._set_fan_mode, code)
+        await self.init_data.client.async_post_checked("tstat", {"fmode": code})
         self._attr_fan_mode = fan_mode
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
-
-    def _set_fan_mode(self, code: int) -> None:
-        """Turn fan on/off."""
-        self.device.fmode = code
 
     @callback
     @override
     def _process_data(self) -> None:
         """Update and validate the data from the thermostat."""
         data = self.data.tstat
-        if isinstance(self.device, radiotherm.thermostat.CT80):
+        if self.init_data.is_ct80:
             self._attr_current_humidity = self.data.humidity
             self._attr_preset_mode = CODE_TO_PRESET_MODE[data["program_mode"]]
         # Map thermostat values into various STATE_ flags.
@@ -162,8 +158,12 @@ class RadioThermostat(RadioThermostatEntity, ClimateEntity):
             ATTR_FAN_ACTION: CODE_TO_FAN_STATE[data["fstate"]],
             ATTR_HOLD: bool(data["hold"]),
             ATTR_OVERRIDE: bool(data.get("override", 0)),
+            ATTR_POLL_INTERVAL: round(
+                self.coordinator.update_interval.total_seconds()
+            ),
+            ATTR_BACKOFF: self.coordinator.backoff_count,
         }
-        if isinstance(self.device, radiotherm.thermostat.CT80):
+        if self.init_data.is_ct80:
             self._attr_extra_state_attributes[ATTR_PROGRAM_MODE] = data["program_mode"]
         self._attr_hvac_mode = CODE_TO_TEMP_MODE[data["tmode"]]
         if self.hvac_mode == HVACMode.OFF:
@@ -189,57 +189,52 @@ class RadioThermostat(RadioThermostatEntity, ClimateEntity):
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
             return
         hold_temp = self.coordinator.config_entry.options.get(CONF_HOLD_TEMP, False)
-        await self.hass.async_add_executor_job(
-            self._set_temperature, temperature, hold_temp
-        )
+        temperature = round_temp(temperature)
+        client = self.init_data.client
+        if self.hvac_mode == HVACMode.COOL:
+            await client.async_post_checked("tstat", {"t_cool": temperature})
+        elif self.hvac_mode == HVACMode.HEAT:
+            await client.async_post_checked("tstat", {"t_heat": temperature})
+        elif self.hvac_mode == HVACMode.AUTO:
+            if self.hvac_action == HVACAction.COOLING:
+                await client.async_post_checked("tstat", {"t_cool": temperature})
+            elif self.hvac_action == HVACAction.HEATING:
+                await client.async_post_checked("tstat", {"t_heat": temperature})
+        if hold_temp:
+            await client.async_post_checked("tstat", {"hold": 1})
         self._attr_native_target_temperature = temperature
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
-    def _set_temperature(self, temperature: int, hold_temp: bool = False) -> None:
-        """Set new target temperature."""
-        temperature = round_temp(temperature)
-        if self.hvac_mode == HVACMode.COOL:
-            self.device.t_cool = temperature
-        elif self.hvac_mode == HVACMode.HEAT:
-            self.device.t_heat = temperature
-        elif self.hvac_mode == HVACMode.AUTO:
-            if self.hvac_action == HVACAction.COOLING:
-                self.device.t_cool = temperature
-            elif self.hvac_action == HVACAction.HEATING:
-                self.device.t_heat = temperature
-        if hold_temp:
-            self.device.hold = 1
-
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set operation mode (auto, cool, heat, off)."""
-        await self.hass.async_add_executor_job(self._set_hvac_mode, hvac_mode)
+        client = self.init_data.client
+        if hvac_mode in (HVACMode.OFF, HVACMode.AUTO):
+            await client.async_post_checked(
+                "tstat", {"tmode": TEMP_MODE_TO_CODE[hvac_mode]}
+            )
+        # Setting t_cool or t_heat automatically changes tmode.
+        elif hvac_mode == HVACMode.COOL:
+            await client.async_post_checked(
+                "tstat", {"t_cool": self.native_target_temperature}
+            )
+        elif hvac_mode == HVACMode.HEAT:
+            await client.async_post_checked(
+                "tstat", {"t_heat": self.native_target_temperature}
+            )
         self._attr_hvac_mode = hvac_mode
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
-
-    def _set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        """Set operation mode (auto, cool, heat, off)."""
-        if hvac_mode in (HVACMode.OFF, HVACMode.AUTO):
-            self.device.tmode = TEMP_MODE_TO_CODE[hvac_mode]
-        # Setting t_cool or t_heat automatically changes tmode.
-        elif hvac_mode == HVACMode.COOL:
-            self.device.t_cool = self.native_target_temperature
-        elif hvac_mode == HVACMode.HEAT:
-            self.device.t_heat = self.native_target_temperature
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set Preset mode (Home, Alternate, Away, Holiday)."""
         if preset_mode not in PRESET_MODES:
             raise ValueError(f"{preset_mode} is not a valid preset_mode")
-        await self.hass.async_add_executor_job(self._set_preset_mode, preset_mode)
+        await self.init_data.client.async_post_checked(
+            "tstat", {"program_mode": PRESET_MODE_TO_CODE[preset_mode]}
+        )
         self._attr_preset_mode = preset_mode
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
-
-    def _set_preset_mode(self, preset_mode: str) -> None:
-        """Set Preset mode (Home, Alternate, Away, Holiday)."""
-        assert isinstance(self.device, radiotherm.thermostat.CT80)
-        self.device.program_mode = PRESET_MODE_TO_CODE[preset_mode]

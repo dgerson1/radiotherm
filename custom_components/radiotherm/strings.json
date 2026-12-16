@@ -5,7 +5,8 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "not_local_address": "The thermostat must be an IP address on the local network."
     },
     "flow_title": "{name} {model} ({host})",
     "step": {

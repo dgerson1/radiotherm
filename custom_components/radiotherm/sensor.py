@@ -2,8 +2,6 @@
 
 from typing import override
 
-import radiotherm
-
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -34,7 +32,7 @@ async def async_setup_entry(
         RadioThermProgramSensor(coordinator, COOL),
         RadioThermSettingsSensor(coordinator),
     ]
-    if isinstance(coordinator.init_data.tstat, radiotherm.thermostat.CT80):
+    if coordinator.init_data.is_ct80:
         entities.append(RadioThermHumiditySensor(coordinator))
     async_add_entities(entities)
 

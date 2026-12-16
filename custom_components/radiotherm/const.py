@@ -22,6 +22,8 @@ ATTR_OVERRIDE = "override"
 ATTR_PROGRAM_MODE = "program_mode"
 ATTR_REMOTE_TEMP = "remote_temp"
 ATTR_HOLD = "hold"
+ATTR_POLL_INTERVAL = "polling_interval"
+ATTR_BACKOFF = "polling_backoff"
 ATTR_MODE = "mode"
 ATTR_DAY = "day"
 ATTR_PERIODS = "periods"
@@ -52,3 +54,11 @@ COOL = "cool"
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 MAX_PERIODS = 4
+MAX_RESPONSE_BYTES = 65536
+
+REQUEST_PACE = 0.3
+STARTED_WAIT_TIMEOUT = 600
+WRITE_VERIFY_DELAY = 1.5
+DAY_READ_ATTEMPTS = 3
+
+IMPORT_DELAY = 60

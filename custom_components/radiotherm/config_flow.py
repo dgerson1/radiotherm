@@ -1,11 +1,10 @@
 """Config flow for Radio Thermostat integration."""
 
+import ipaddress
 import logging
 from typing import Any, override
-from urllib.error import URLError
 
 import voluptuous as vol
-from radiotherm.validate import RadiothermTstatError
 
 from homeassistant.config_entries import (
     ConfigFlow,
@@ -21,6 +20,7 @@ try:
 except ImportError:
     from homeassistant.components.dhcp import DhcpServiceInfo
 
+from .client import RadiothermTstatError
 from .const import CONF_HOLD_TEMP, DOMAIN
 from .coordinator import RadioThermConfigEntry
 from .data import RadioThermInitData, async_get_init_data
@@ -36,7 +36,7 @@ async def validate_connection(hass: HomeAssistant, host: str) -> RadioThermInitD
     """Validate the connection."""
     try:
         return await async_get_init_data(hass, host)
-    except (TimeoutError, RadiothermTstatError, URLError, OSError) as ex:
+    except (TimeoutError, RadiothermTstatError, OSError) as ex:
         raise CannotConnect(f"Failed to connect to {host}: {ex}") from ex
 
 
@@ -123,23 +123,34 @@ class RadioThermConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step."""
         errors = {}
         if user_input is not None:
+            host = user_input[CONF_HOST]
             try:
-                init_data = await validate_connection(self.hass, user_input[CONF_HOST])
-            except CannotConnect:
-                errors[CONF_HOST] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
+                addr = ipaddress.ip_address(host)
+            except ValueError:
+                errors[CONF_HOST] = "not_local_address"
             else:
-                await self.async_set_unique_id(init_data.mac, raise_on_progress=False)
-                self._abort_if_unique_id_configured(
-                    updates={CONF_HOST: user_input[CONF_HOST]},
-                    reload_on_update=False,
-                )
-                return self.async_create_entry(
-                    title=init_data.name,
-                    data=user_input,
-                )
+                if not addr.is_private:
+                    errors[CONF_HOST] = "not_local_address"
+            if not errors:
+                try:
+                    init_data = await validate_connection(self.hass, host)
+                except CannotConnect:
+                    errors[CONF_HOST] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected exception")
+                    errors["base"] = "unknown"
+                else:
+                    await self.async_set_unique_id(
+                        init_data.mac, raise_on_progress=False
+                    )
+                    self._abort_if_unique_id_configured(
+                        updates={CONF_HOST: host},
+                        reload_on_update=False,
+                    )
+                    return self.async_create_entry(
+                        title=init_data.name,
+                        data=user_input,
+                    )
 
         return self.async_show_form(
             step_id="user",

@@ -21,7 +21,6 @@ class RadioThermostatEntity(CoordinatorEntity[RadioThermUpdateCoordinator]):
         """Initialize the entity."""
         super().__init__(coordinator)
         self.init_data = coordinator.init_data
-        self.device = coordinator.init_data.tstat
         self._attr_device_info = DeviceInfo(
             name=self.init_data.name,
             model=self.init_data.model,
@@ -29,7 +28,8 @@ class RadioThermostatEntity(CoordinatorEntity[RadioThermUpdateCoordinator]):
             sw_version=self.init_data.fw_version,
             connections={(dr.CONNECTION_NETWORK_MAC, self.init_data.mac)},
         )
-        self._process_data()
+        if self.coordinator.data is not None:
+            self._process_data()
 
     @property
     def data(self) -> RadioThermUpdate:

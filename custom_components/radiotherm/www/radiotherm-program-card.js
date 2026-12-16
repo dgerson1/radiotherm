@@ -12,6 +12,14 @@ const MAX_PERIODS = 4;
 const WRITE_PACE_MS = 1500;
 const AUTO_REFRESH_MIN_MS = 60000;
 const AUTO_REFRESH_MAX_MS = 600000;
+const PRESET_LABELS = {
+  home: "Home",
+  alternate: "Alternate",
+  away: "Away",
+  holiday: "Holiday",
+  default: "Default",
+};
+const PRESET_CHANGE_REFRESH_MS = 5000;
 
 const CSS_TEXT = `
   ha-card {
@@ -261,6 +269,8 @@ class RadiothermProgramCard extends HTMLElement {
     this._autoTimer = null;
     this._autoAt = null;
     this._autoAttempt = 0;
+    this._lastPreset = null;
+    this._presetTimer = null;
   }
 
   setConfig(config) {
@@ -281,6 +291,8 @@ class RadiothermProgramCard extends HTMLElement {
     this._autoTimer = null;
     this._autoAt = null;
     this._autoAttempt = 0;
+    this._lastPreset = null;
+    this._presetTimer = null;
     this._render();
   }
 
@@ -289,6 +301,10 @@ class RadiothermProgramCard extends HTMLElement {
       clearTimeout(this._autoTimer);
       this._autoTimer = null;
       this._autoAt = null;
+    }
+    if (this._presetTimer) {
+      clearTimeout(this._presetTimer);
+      this._presetTimer = null;
     }
   }
 
@@ -512,9 +528,54 @@ class RadiothermProgramCard extends HTMLElement {
     return name ? `${name} Schedule` : "Thermostat schedule";
   }
 
+  _activePreset() {
+    return (
+      this._hass?.states?.[this.config.entity]?.attributes?.preset_mode || null
+    );
+  }
+
+  _presetChip() {
+    const preset = this._activePreset();
+    if (!preset) return null;
+    if (preset === "hold") {
+      return el("span", {
+        class: "poll slow",
+        title:
+          "The thermostat is holding its setpoint; the schedule below is " +
+          "stored but not being followed until hold is released",
+        text: "Hold",
+      });
+    }
+    const label = PRESET_LABELS[preset] || preset;
+    return el("span", {
+      class: "poll",
+      title:
+        "The card reads and edits the schedule of the active program slot " +
+        "(the selected preset)",
+      text: label,
+    });
+  }
+
+  _cuePresetRefresh() {
+    if (this._presetTimer) clearTimeout(this._presetTimer);
+    this._presetTimer = setTimeout(() => {
+      this._presetTimer = null;
+      if (!this.isConnected || this._refreshing || this._writing) return;
+      this._refresh(this._mode);
+    }, PRESET_CHANGE_REFRESH_MS);
+  }
+
   _update() {
     if (!this._hass || !this.config) return;
     this._scheduleAutoRefresh();
+    const preset = this._activePreset();
+    if (preset !== this._lastPreset) {
+      const first = this._signature === null;
+      this._lastPreset = preset;
+      if (!first && preset && preset !== "hold") {
+        this._cuePresetRefresh();
+      }
+    }
     const heat = this._programData("heat");
     const cool = this._programData("cool");
     const poll = this._pollInfo();
@@ -526,6 +587,7 @@ class RadiothermProgramCard extends HTMLElement {
       poll.interval,
       poll.count,
       this._cardTitle,
+      preset,
     ]);
     if (signature !== this._signature) {
       this._signature = signature;
@@ -737,6 +799,7 @@ class RadiothermProgramCard extends HTMLElement {
         "div",
         { class: "meta" },
         el("span", { text: `Read: ${fmtReadTime(this._lastRead(mode))}` }),
+        this._presetChip(),
         this._pollStatus(),
         this._autoStatus(),
         el("button", {

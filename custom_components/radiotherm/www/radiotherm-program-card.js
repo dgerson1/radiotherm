@@ -500,6 +500,18 @@ class RadiothermProgramCard extends HTMLElement {
     };
   }
 
+  get _cardTitle() {
+    if (this.config.title) return this.config.title;
+    const device = this._deviceId
+      ? this._hass?.devices?.[this._deviceId]
+      : null;
+    const name =
+      device?.name_by_user ||
+      device?.name ||
+      this._hass?.states?.[this.config.entity]?.attributes?.friendly_name;
+    return name || "Thermostat schedule";
+  }
+
   _update() {
     if (!this._hass || !this.config) return;
     this._scheduleAutoRefresh();
@@ -513,6 +525,7 @@ class RadiothermProgramCard extends HTMLElement {
       this._lastRead("cool"),
       poll.interval,
       poll.count,
+      this._cardTitle,
     ]);
     if (signature !== this._signature) {
       this._signature = signature;
@@ -703,7 +716,7 @@ class RadiothermProgramCard extends HTMLElement {
         { class: "header" },
         el("div", {
           class: "title",
-          text: this.config.title || "Thermostat schedule",
+          text: this._cardTitle,
         }),
         el(
           "div",

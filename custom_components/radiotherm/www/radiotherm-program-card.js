@@ -525,7 +525,15 @@ class RadiothermProgramCard extends HTMLElement {
       device?.name_by_user ||
       device?.name ||
       this._hass?.states?.[this.config.entity]?.attributes?.friendly_name;
-    return name ? `${name} Schedule` : "Thermostat schedule";
+    if (!name) return "Thermostat schedule";
+    const preset = this._presetLabel(this._activePreset());
+    return preset ? `${name} Schedule - ${preset}` : `${name} Schedule`;
+  }
+
+  _presetLabel(preset) {
+    if (!preset) return null;
+    if (preset === "hold") return "Hold";
+    return PRESET_LABELS[preset] || preset;
   }
 
   _activePreset() {
@@ -546,7 +554,7 @@ class RadiothermProgramCard extends HTMLElement {
         text: "Hold",
       });
     }
-    const label = PRESET_LABELS[preset] || preset;
+    const label = this._presetLabel(preset);
     return el("span", {
       class: "poll",
       title:

@@ -20,6 +20,8 @@ const PRESET_LABELS = {
   default: "Default",
 };
 const PRESET_CHANGE_REFRESH_MS = 5000;
+const PRESET_RETRY_MS = 5000;
+const PRESET_REFRESH_ATTEMPTS = 4;
 
 const CSS_TEXT = `
   ha-card {
@@ -271,6 +273,7 @@ class RadiothermProgramCard extends HTMLElement {
     this._autoAttempt = 0;
     this._lastPreset = null;
     this._presetTimer = null;
+    this._presetAttempts = 0;
   }
 
   setConfig(config) {
@@ -293,6 +296,7 @@ class RadiothermProgramCard extends HTMLElement {
     this._autoAttempt = 0;
     this._lastPreset = null;
     this._presetTimer = null;
+    this._presetAttempts = 0;
     this._render();
   }
 
@@ -413,36 +417,39 @@ class RadiothermProgramCard extends HTMLElement {
       this._update();
       this._render();
     };
+    let call;
     try {
       if (typeof this._hass.callService === "function") {
-        Promise.resolve(
+        call = Promise.resolve(
           this._hass.callService("radiotherm", "get_program", {
             entity_id: [this.config.entity],
             mode: mode,
           })
-        )
-          .then(() => done())
-          .catch((err) => done(err));
+        );
       } else if (
         this._hass.connection &&
         typeof this._hass.connection.sendMessagePromise === "function"
       ) {
-        this._hass.connection
-          .sendMessagePromise({
-            type: "call_service",
-            domain: "radiotherm",
-            service: "get_program",
-            target: { entity_id: [this.config.entity] },
-            return_response: false,
-          })
-          .then(() => done())
-          .catch((err) => done(err));
+        call = this._hass.connection.sendMessagePromise({
+          type: "call_service",
+          domain: "radiotherm",
+          service: "get_program",
+          target: { entity_id: [this.config.entity] },
+          return_response: false,
+        });
       } else {
-        done("No service-call method available in this frontend");
+        call = Promise.reject(
+          new Error("No service-call method available in this frontend")
+        );
       }
     } catch (err) {
-      done(err);
+      call = Promise.reject(err);
     }
+    call.then(() => done()).catch((err) => done(err));
+    return call.then(
+      () => undefined,
+      () => undefined
+    );
   }
 
   _missingModes() {
@@ -564,13 +571,48 @@ class RadiothermProgramCard extends HTMLElement {
     });
   }
 
-  _cuePresetRefresh() {
+  _schedulePresetTick(delay) {
     if (this._presetTimer) clearTimeout(this._presetTimer);
     this._presetTimer = setTimeout(() => {
       this._presetTimer = null;
-      if (!this.isConnected || this._refreshing || this._writing) return;
-      this._refresh(this._mode);
-    }, PRESET_CHANGE_REFRESH_MS);
+      this._presetRefreshTick();
+    }, delay);
+  }
+
+  _presetRefreshTick() {
+    if (!this.isConnected) return;
+    if (this._refreshing || this._writing) {
+      this._schedulePresetTick(PRESET_RETRY_MS);
+      return;
+    }
+    const attempt = this._presetAttempts || 0;
+    const before = JSON.stringify([
+      this._programData("heat"),
+      this._programData("cool"),
+    ]);
+    this._refresh("heat")
+      .then(() => this._refresh("cool"))
+      .then(() => {
+        if (!this.isConnected) return;
+        const after = JSON.stringify([
+          this._programData("heat"),
+          this._programData("cool"),
+        ]);
+        if (after === before && attempt + 1 < PRESET_REFRESH_ATTEMPTS) {
+          this._presetAttempts = attempt + 1;
+          this._schedulePresetTick(PRESET_RETRY_MS);
+        } else {
+          this._presetAttempts = 0;
+        }
+      })
+      .catch(() => {
+        if (attempt + 1 < PRESET_REFRESH_ATTEMPTS) {
+          this._presetAttempts = attempt + 1;
+          this._schedulePresetTick(PRESET_RETRY_MS);
+        } else {
+          this._presetAttempts = 0;
+        }
+      });
   }
 
   _update() {
@@ -581,7 +623,8 @@ class RadiothermProgramCard extends HTMLElement {
       const first = this._signature === null;
       this._lastPreset = preset;
       if (!first && preset && preset !== "hold") {
-        this._cuePresetRefresh();
+        this._presetAttempts = 0;
+        this._schedulePresetTick(PRESET_CHANGE_REFRESH_MS);
       }
     }
     const heat = this._programData("heat");

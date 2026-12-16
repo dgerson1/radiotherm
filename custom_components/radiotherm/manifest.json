@@ -26,5 +26,5 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/dgerson1/radiotherm/issues",
-  "version": "0.5.10"
+  "version": "0.5.11"
 }

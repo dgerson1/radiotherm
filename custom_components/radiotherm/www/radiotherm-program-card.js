@@ -509,7 +509,7 @@ class RadiothermProgramCard extends HTMLElement {
       device?.name_by_user ||
       device?.name ||
       this._hass?.states?.[this.config.entity]?.attributes?.friendly_name;
-    return name || "Thermostat schedule";
+    return name ? `${name} Schedule` : "Thermostat schedule";
   }
 
   _update() {

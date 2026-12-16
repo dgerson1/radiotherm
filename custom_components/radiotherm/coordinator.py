@@ -21,7 +21,7 @@ MAX_UPDATE_INTERVAL = timedelta(seconds=240)
 # Brief timeouts and busy answers keep the last known data so statistics
 # do not gap, but a device that has produced no fresh data for this long
 # is considered down and its entities are marked unavailable.
-DEVICE_FAILURE_TIMEOUT = 900
+DEVICE_FAILURE_TIMEOUT = 300
 
 
 def _plausible_humidity(value: Any) -> bool:
